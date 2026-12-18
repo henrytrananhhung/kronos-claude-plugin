@@ -52,8 +52,12 @@ The portal offers the same files as a ZIP, under "Technical references" of its g
 ## 2. Rules for Seed, Audit and Cleanup
 
 **Address:** base URL + path. With the base URL `https://parking.example.com/bench`, Seed is
-`https://parking.example.com/bench/api/seed`. The method is always `POST`, also for Audit. Other paths are possible; name
-only those that differ. A path starts with `/`, has no host, query or placeholder, and the three are different:
+`https://parking.example.com/bench/api/seed`. Kronos uses the base URL exactly as written, for every request, and follows
+no redirect, so give the address that answers directly: `https://` instead of an `http://` address that redirects. With
+`https://`, the certificate must come from a public certificate authority and name the host; Kronos accepts no
+self-signed or development certificate, so for an application on the same computer use its `http://` port. The method
+is always `POST`, also for Audit. Other paths are possible; name only those that differ. A path starts with `/`, has no
+host, query or placeholder, and the three are different:
 
 ```json
 "managementPaths": { "seed": "/internal/benchmark/prepare", "cleanup": "/internal/benchmark/reset" }

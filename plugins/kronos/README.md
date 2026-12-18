@@ -14,7 +14,7 @@ you choose.
 | Claude Code 2.1.351 or newer | The plugin uses its plugin settings and skills |
 | Node.js 24 or newer (an LTS version), as `node` for the program that starts Claude Code | The plugin's protection runs with it. No packages are installed. See below for each system |
 | Git, with read access to the plugin's private repository over HTTPS | Claude Code downloads and updates the plugin with your Git. Store your login with a credential helper, for example `gh auth login`, then `gh auth setup-git`. A `GITHUB_TOKEN` alone is not enough for updates in the background |
-| The address at which Kronos will reach your application | On the same computer as Kronos it is `http://host.docker.internal:<port>`, not `localhost`. With Docker Engine on Linux, the application must also listen on an address that containers reach (`0.0.0.0` or the bridge address), not only on `127.0.0.1`; the Kronos README explains it |
+| The address at which Kronos will reach your application | Use `https://` when your application offers it. Kronos uses the address exactly as written and follows no redirect, and with `https://` it accepts only a certificate from a public certificate authority that names the host, no self-signed or development certificate. On the same computer as Kronos it is `http://host.docker.internal:<port>`, not `localhost`. With Docker Engine on Linux, the application must also listen on an address that containers reach (`0.0.0.0` or the bridge address), not only on `127.0.0.1`; the Kronos README explains it |
 | Somebody with access to the Kronos portal | For the import and the integration trial. That can be you |
 
 **Node.js and Git on your system.** Check with `node --version` and `git --version` in the terminal where you start
@@ -62,7 +62,7 @@ are not set yet.
 | Setting | Required | Meaning |
 |---|---|---|
 | **Output folder** (`output_dir`) | Required | The only folder where Claude writes `kronos-configuration.json` and `kronos-findings.md`. Create an empty folder of its own first, outside your source code, for example in your home folder. It may hold only these Kronos files; the files that Finder (`.DS_Store`), Windows Explorer (`Thumbs.db`, `desktop.ini`) and KDE (`.directory`) add when you open it are ignored. Give its real path: on macOS not one in `/tmp` or `/var`, which are links. If Kronos says that the folder resolves to another place, set the path it names |
-| **Kronos portal address** (`portal_url`) | Optional | The Kronos portal that checks the configuration, for example `http://localhost:8090`. Setting it approves sending the configuration there, and only there: `https`, or `http` only for `localhost`; redirects are never followed. Leave it empty to send nothing; the configuration is then not validated |
+| **Kronos portal address** (`portal_url`) | Optional | The Kronos portal that checks the configuration: `https://`, or `http://` only for this computer, for example `https://kronos.example.org` or `http://localhost:8090`. Setting it approves sending the configuration there, and only there; redirects are never followed. Give the portal's address without a path: the plugin uses only its scheme, host and port. Leave it empty to send nothing; the configuration is then not validated |
 
 ## Run it
 
