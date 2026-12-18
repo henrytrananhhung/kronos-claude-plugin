@@ -39,8 +39,8 @@ These instructions apply only to this task. The team's own instructions about th
    the configuration files of the application. Record the file and line in the findings. If the code does not show it, do
    not write it: leave the part out and report it as open.
 2. **Read only.** Do not change the application's code, configuration, dependencies or Git state. Do not build, start or
-   call the application. Do not add Seed, Audit or Cleanup in this task, also when they are missing. Building them is a
-   separate request of the team.
+   call the application. Do not add Seed, Audit or Cleanup in this task, also when they are missing. Building them is
+   `/kronos:implement`, which only the team starts, after reading the findings.
 3. **No secrets.** Follow [Secrets](#secrets). A configuration never contains a key, token, password or real user data.
 4. **Kronos decides the load.** The configuration describes only how to talk to the application. It has no field for
    users, rates, scripts or expressions. Do not invent fields: the schema refuses every unknown field.
@@ -51,8 +51,11 @@ These instructions apply only to this task. The team's own instructions about th
 
 ## Steps
 
-### 1. Read the reference files
+### 1. Read the earlier results and the reference files
 
+0. If the output folder already holds `kronos-configuration.json` and `kronos-findings.md` from an earlier run, read them
+   first. They are hints, never evidence: keep `application.id` unless the team asks for another, and look again at the
+   open questions. Every value still comes from the code.
 1. [docs/integration-guide.md](docs/integration-guide.md), completely. It is the authority on what the application needs.
 2. [contract/README.md](contract/README.md), then the schema of the configuration and the
    [management API](contract/openapi/management-api.yaml).
@@ -144,9 +147,9 @@ without finding it in the source.
   `127.0.0.1` or `localhost` only, say in the findings that Kronos on Linux (Docker Engine) cannot reach it there, and
   that the team decides where it listens; do not change it.
 - `managementAuth`: `BEARER`, `API_KEY` with the header name, or `NONE` only when Seed, Audit and Cleanup exist and the
-  code really checks no key. When they do not exist yet, the team decides it when building them: leave the field out and
-  name it under "Settings the team must supply". Kronos then shows this one missing field in step **Connection** of the
-  import. Never choose a value for the team.
+  code really checks no key. When they do not exist yet, the team decides it when building them, with
+  `/kronos:implement --management-auth`: leave the field out and name it under "Settings the team must supply". Kronos then
+  shows this one missing field in step **Connection** of the import. Never choose a value for the team.
 - `applicationAuth`: leave it out when users log in with headers that Seed returns. `NONE` only when the business APIs
   accept requests without a login.
 - `managementPaths`: only the paths that differ from `/api/seed`, `/api/audit` and `/api/cleanup`.
@@ -184,11 +187,16 @@ Use this outline:
 Complete for an integration trial: yes / no, because ... ("yes" does not mean that the trial passes: the management key and whether Kronos reaches the application are checked only by the trial)
 Plugin version: <the version that the plugin's validation result names>
 Validation by Kronos: <the plugin's latest result and the SHA-256 it names, or "not validated" and why>
+Management authentication: <BEARER, API_KEY with its header, or NONE, with file:line; or "none found">
+Next: <when seed, audit or cleanup is Missing, or Audit or Cleanup Unsupported: the command that builds them, for example
+"/kronos:implement seed audit cleanup", and that the team adds --management-auth NONE, API_KEY or BEARER to choose; otherwise "none">
 
 ## Application
 Language, framework, profile used, port, base path. File references.
 
 ## Capabilities
+One row each, named exactly: seed, audit, cleanup, management-auth, management-paths, login, reserve, spaces, deposit,
+refusals, pending, money.
 | Capability | Class: Standard / Compatible / Missing / Unsupported | Evidence (file:line) | Recommendation |
 
 ## Mapping
@@ -226,4 +234,5 @@ Names of settings and where Kronos needs them, for example the management key. N
 Tell the team, in a few lines: whether the configuration is complete for an integration trial, what blocks it, that the
 management key and whether Kronos reaches the application are checked only by the trial, and the next
 steps from the plugin's README, section "After Claude has finished": review the findings, import the file in the Kronos
-portal unchanged, enter the management key there, and run the integration trial.
+portal unchanged, enter the management key there, and run the integration trial. When Seed, Audit or Cleanup is missing,
+name the `/kronos:implement` command from the findings, which the team may type in this session or a new one.

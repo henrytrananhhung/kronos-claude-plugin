@@ -5,8 +5,9 @@ recommend, and how to report it. The rule is always the same: **describe what ex
 is missing, invent nothing.** Kronos can import an unfinished configuration and shows what is missing at the step where
 it belongs.
 
-Building a missing part is the team's work in their own application, after this task. The contract for it is in
-[docs/integration-guide.md](docs/integration-guide.md) and [contract/](contract/README.md).
+Building a missing part is the team's work in their own application, after this task: by hand, or with
+`/kronos:implement`, which builds Seed, Audit and Cleanup with the team's approval of each change. The contract for it is
+in [docs/integration-guide.md](docs/integration-guide.md) and [contract/](contract/README.md).
 
 ## Four classes
 
@@ -24,7 +25,7 @@ and business APIs with or without a login.
 
 | Capability | Standard | Compatible | Missing: recommend | Unsupported |
 |---|---|---|---|---|
-| Management authentication | `BEARER` or `API_KEY`, with a key check in Seed, Audit and Cleanup (guide, section 3) | `NONE`: allowed, but not a recommendation. Name the risk: only the network protects the three APIs | A key check, as in guide section 3 | — |
+| Management authentication | `BEARER` or `API_KEY`, with a key check in Seed, Audit and Cleanup (guide, section 3) | `NONE`: allowed, but not a recommendation. Name the risk: only the network protects the three APIs. It never blocks the integration | The team's choice of `NONE`, `BEARER` or `API_KEY` when building Seed, Audit and Cleanup (`/kronos:implement --management-auth`); the guide recommends a key | — |
 | Management paths | `/api/seed`, `/api/audit`, `/api/cleanup` | Other plain paths, in `managementPaths` | The default paths | Paths with placeholders |
 | Seed | The standard format (guide, section 4) | Its own format with all the information, described in `seed` | The standard format (guide, sections 2 and 4) | Missing information that no mapping can supply: see the table below |
 | Audit | The contract format (guide, section 5) | — (the format is fixed) | The contract format | Another format |
@@ -39,7 +40,7 @@ and business APIs with or without a login.
 
 | Missing or different | Class | Effect | Write into the configuration | What the team can do |
 |---|---|---|---|---|
-| **Seed, Audit or Cleanup** missing | Missing | No trial can start | Everything else. Leave out `managementAuth`, and `managementPaths` unless the team has chosen paths. The file then misses one required field, which Kronos shows at the import | Build them as described in the guide, sections 2, 4, 5 and 6, with a key check |
+| **Seed, Audit or Cleanup** missing | Missing | No trial can start | Everything else. Leave out `managementAuth`, and `managementPaths` unless the team has chosen paths. The file then misses one required field, which Kronos shows at the import | Build them as described in the guide, sections 2, 4, 5 and 6, or with `/kronos:implement`, choosing the management authentication |
 | **Audit or Cleanup in another format** | Unsupported | Kronos cannot read them; their format is fixed | Their paths, if they exist | Change them to the contract |
 | **Seed in another format** | Compatible | None, if all information is there | A `seed` mapping | Nothing, or add the missing fields |
 | **Seed lacks information**: no login per user although the business APIs need one, no 80 spaces numbered 1 to 80, no booking date or price, no balance | Missing | No trial can start | The mapping of what exists | Add the missing fields |

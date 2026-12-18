@@ -1,10 +1,10 @@
 {
   "name": "kronos",
-  "version": "0.1.3",
-  "description": "Connect a parking application to the Kronos benchmark: Claude reads its source code and writes a Kronos configuration that the Kronos portal imports unchanged, with a report of what it found and what is missing.",
+  "version": "0.2.0",
+  "description": "Connect a parking application to the Kronos benchmark: Claude reads its source code and writes a Kronos configuration that the Kronos portal imports unchanged, with a report of what it found and what is missing; on request, it builds the missing Seed, Audit and Cleanup with your approval of each change.",
   "author": { "name": "Kronos Benchmark" },
   "keywords": ["kronos", "benchmark", "integration", "configuration"],
-  "engines": { "claude-code": ">=2.1.351" },
+  "engines": { "claude-code": ">=2.1.352" },
   "userConfig": {
     "output_dir": {
       "type": "directory",

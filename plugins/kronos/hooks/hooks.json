@@ -1,5 +1,5 @@
 {
-  "description": "Kronos guard. Does nothing until the participant types /kronos:integrate or /kronos:check in a session; from then on it limits Claude's tools in that session. If the tool hook cannot run (no Node.js, a broken script, a timeout), every tool call in a project with the plugin enabled is refused, so a protected session never continues unguarded. After Claude writes, edits or reads kronos-configuration.json in such a session, Kronos checks it and only the plugin writes kronos-validation.json.",
+  "description": "Kronos guard. Does nothing until the participant types /kronos:integrate, /kronos:check or /kronos:implement in a session; from then on it limits Claude's tools in that session, and during /kronos:implement asks the participant to approve each change of the application's files. If the tool hook cannot run (no Node.js, a broken script, a timeout), every tool call in a project with the plugin enabled is refused, so a protected session never continues unguarded. After Claude writes, edits or reads kronos-configuration.json in such a session, Kronos checks it and only the plugin writes kronos-validation.json.",
   "hooks": {
     "UserPromptSubmit": [
       {

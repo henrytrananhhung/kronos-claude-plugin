@@ -1,6 +1,8 @@
 // Kronos guard. One entry for four hook events:
-//   prompt    UserPromptSubmit, plugin-wide: a typed /kronos:integrate or /kronos:check starts protection for the session.
-//   session   SessionStart, plugin-wide: a resumed or forked conversation that contains such a command is protected again.
+//   prompt    UserPromptSubmit, plugin-wide: a typed /kronos:integrate, /kronos:check or /kronos:implement starts protection
+//             for the session. /kronos:implement also records the parts and the management authentication typed with it.
+//   session   SessionStart, plugin-wide: a resumed or forked conversation that contains such a command is protected again;
+//             one that ran /kronos:implement is restored read-only, so source changes need the command typed again.
 //   pre       PreToolUse, plugin-wide, onFailure "block": does nothing in a session without protection, enforces the rules
 //             in one with it. When it cannot run at all, Claude Code refuses the call (decision 90, option 3).
 //   workflow  PreToolUse, from the skills' frontmatter with onFailure "block": the same rules, and a refusal of every call
@@ -26,6 +28,12 @@ const dataDir = env.CLAUDE_PLUGIN_DATA || (mode === 'workflow' ? documentedDataD
 const ctx = { pluginRoot, dataDir, claudeDir };
 const PREFIX = mode === 'workflow' ? 'Kronos guard (workflow check): ' : 'Kronos guard: ';
 const NEW_SESSION = 'Start a new Claude Code session in the application\'s folder and type /kronos:integrate (or /kronos:check) again';
+const RETYPE = 'Source changes are off: type /kronos:implement with the parts again to approve them';
+const SCOPES = {
+  check: 'Claude may read only the output folder and the plugin, and may not change any file',
+  integrate: 'Claude may read the project, the output folder and the plugin, may write only kronos-configuration.json and kronos-findings.md in the output folder, and has no shell, web or other tools',
+  implement: 'Claude may read the project, the output folder and the plugin, may change files of the project only with your approval of each change in Claude Code\'s dialog, never Git, Claude Code or editor settings or files that may hold secrets, may write kronos-configuration.json and kronos-findings.md, and has no shell, web or other tools. Writing kronos-configuration.json ends the source changes',
+};
 
 const emit = (o) => {
   process.stdout.write(JSON.stringify(o));
@@ -40,7 +48,7 @@ const fold = (p) => (process.platform === 'win32' || process.platform === 'darwi
 
 // A command at the start of any line: the typed text may follow the editor's block (state.mjs typedText decides). This only
 // selects prompts worth a closer look, and the prompts to refuse when the guard itself fails, which errs on the safe side.
-const KRONOS_COMMAND = /(?:^|\n)\s*\/kronos:(integrate|check)(?=\s|$)/;
+const KRONOS_COMMAND = /(?:^|\n)\s*\/kronos:(integrate|check|implement)(?=\s|$)/;
 let state = null; // the module ./state.mjs, loaded inside the try
 let input = null;
 try {
@@ -74,8 +82,15 @@ try {
 }
 
 async function onPrompt() {
-  const workflow = state.typedWorkflow(input?.prompt);
-  if (!workflow) return;
+  const command = state.typedCommand(input?.prompt);
+  if (!command) return;
+  const { workflow } = command;
+  let implement = null;
+  if (workflow === 'implement') {
+    const parsed = state.parseImplement(command.args);
+    if (parsed.problem) block(`${parsed.problem}. Type it as: ${state.IMPLEMENT_USAGE}`);
+    implement = parsed.implement;
+  }
   if (nodeTooOld()) block(`Node.js 24 or newer is needed; this is ${process.versions.node}`);
   if (!dataDir) block('the plugin\'s data folder is not available to its hooks');
   if (fold(dataDir) !== fold(documentedDataDir)) {
@@ -92,19 +107,20 @@ async function onPrompt() {
   if (!file) block('this session has no usable ID');
   state.writeState(file, state.newState({
     workflow, sessionId: input.session_id, projectDir, outputDir, portalUrl: env.CLAUDE_PLUGIN_OPTION_PORTAL_URL,
-    transcriptPath: input.transcript_path, pluginVersion: pluginVersion(), how: 'typed',
+    transcriptPath: input.transcript_path, pluginVersion: pluginVersion(), how: 'typed', implement,
   }));
   try {
     state.cleanup(dataDir);
   } catch {
     /* cleanup is housekeeping, never a reason to stop */
   }
-  const scope = workflow === 'check'
-    ? 'Claude may read only the output folder and the plugin, and may not change any file'
-    : 'Claude may read the project, the output folder and the plugin, may write only kronos-configuration.json and kronos-findings.md in the output folder, and has no shell, web or other tools';
+  const scope = SCOPES[workflow];
+  const approved = implement
+    ? ` Approved parts: ${implement.parts.join(', ')}; management authentication: ${implement.managementAuth ? implement.managementAuth + (implement.managementHeader ? ` (header ${implement.managementHeader})` : '') : 'not typed'}.`
+    : '';
   emit({
-    systemMessage: `Kronos protection is on for this session: ${scope}. It stays on until the session ends, also after /compact and resume. Use a new session for other work. These are guardrails on Claude Code's tools, not a sandbox.`,
-    hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: `Kronos protection is on (${workflow}): ${scope}. Search results are file names and counts only. A refused call is final: do not try another way.` },
+    systemMessage: `Kronos protection is on for this session: ${scope}.${approved} It stays on until the session ends, also after /compact and resume. Use a new session for other work. These are guardrails on Claude Code's tools, not a sandbox.`,
+    hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: `Kronos protection is on (${workflow}): ${scope}.${approved} Search results are file names and counts only. A refused call is final: do not try another way.` },
   });
 }
 
@@ -114,19 +130,26 @@ function onSessionStart() {
   const existing = state.readState(file, input.session_id, projectDir);
   if (existing.state) {
     dropPending(file);
+    if (existing.state.workflow === 'implement' && input.source !== 'compact') {
+      // A resumed session keeps its ID and its state file: its approval of source changes does not come back by itself.
+      state.writeState(file, readOnly(existing.state, `restored read-only at session start (${input.source ?? 'unknown'})`));
+      emit({ systemMessage: `Kronos protection is still on for this session, read-only (integrate). ${RETYPE}. Use a new session for other work.` });
+    }
     emit({ systemMessage: `Kronos protection is still on for this session (${existing.state.workflow}). Use a new session for other work.` });
   }
   if (existing.problem) {
     emit({ systemMessage: `The Kronos protection state of this session ${existing.problem}; every tool call will be refused. ${NEW_SESSION}.` });
   }
-  const workflow = state.workflowInTranscript(input.transcript_path);
+  const found = state.workflowInTranscript(input.transcript_path);
   // A resumed or forked conversation may get its copied history only after this hook. The note of markPending() lets its
   // first tool call check again.
-  if (!workflow) return;
+  if (!found) return;
+  const workflow = restoredWorkflow(found);
   try {
     state.writeState(file, state.newState({
       workflow, sessionId: input.session_id, projectDir, outputDir: env.CLAUDE_PLUGIN_OPTION_OUTPUT_DIR || null,
       portalUrl: env.CLAUDE_PLUGIN_OPTION_PORTAL_URL, transcriptPath: input.transcript_path, pluginVersion: pluginVersion(), how: `session start (${input.source ?? 'unknown'})`,
+      note: found === 'implement' ? 'ran /kronos:implement; restored read-only' : null,
     }));
     dropPending(file);
   } catch (e) {
@@ -135,7 +158,20 @@ function onSessionStart() {
       hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'Kronos protection could not be restored in this session. Do not continue the Kronos workflow and do not use any tool; tell the team to start a new session.' },
     });
   }
-  emit({ systemMessage: `This conversation ran /kronos:${workflow}, so Kronos protection is on again. Use a new session for other work.` });
+  const retype = found === 'implement' ? ` It is read-only now (integrate). ${RETYPE}.` : '';
+  emit({ systemMessage: `This conversation ran /kronos:${found}, so Kronos protection is on again.${retype} Use a new session for other work.` });
+}
+
+/** A restored session never gets back the approval of source changes: /kronos:implement becomes the read-only integrate. */
+function restoredWorkflow(workflow) {
+  return workflow === 'implement' ? 'integrate' : workflow;
+}
+
+function readOnly(current, note) {
+  return state.newState({
+    workflow: 'integrate', sessionId: current.sessionId, projectDir, outputDir: current.outputDir, portalUrl: current.portalUrl,
+    transcriptPath: current.transcriptPath, pluginVersion: current.pluginVersion, how: current.startedBy, note,
+  });
 }
 
 async function onToolCall() {
@@ -155,6 +191,12 @@ async function onToolCall() {
   const { decide } = await import('./rules.mjs');
   const result = decide(input, current, ctx);
   if (result?.deny) deny(result.deny);
+  if (result?.ask) emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: result.ask } });
+  if (current.workflow === 'implement' && writesConfiguration(current)) {
+    // The final configuration is written read-only: from here on the session is integrate, until implement is typed again.
+    state.writeState(file, readOnly(current, 'source changes ended when kronos-configuration.json was written'));
+    emit({ systemMessage: `Kronos: source changes are finished for this session; the configuration is now written and validated read-only. To change the application again, type /kronos:implement again.` });
+  }
   if (result?.update) {
     emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: result.reason, updatedInput: result.update } });
   }
@@ -173,8 +215,9 @@ function armFromPending(file) {
   const workflow = state.workflowInTranscript(transcript);
   if (workflow) {
     state.writeState(file, state.newState({
-      workflow, sessionId: input.session_id, projectDir, outputDir: env.CLAUDE_PLUGIN_OPTION_OUTPUT_DIR || null,
+      workflow: restoredWorkflow(workflow), sessionId: input.session_id, projectDir, outputDir: env.CLAUDE_PLUGIN_OPTION_OUTPUT_DIR || null,
       portalUrl: env.CLAUDE_PLUGIN_OPTION_PORTAL_URL, transcriptPath: transcript, pluginVersion: pluginVersion(), how: `first tool call after ${note.source ?? 'a resume'}`,
+      note: workflow === 'implement' ? 'ran /kronos:implement; restored read-only' : null,
     }));
   }
   if (workflow || isFile(transcript ?? '')) unlinkSync(pending); // decided; a missing transcript is checked again next time
@@ -242,6 +285,13 @@ function checkProject(dir) {
     if (special && inside(fold(special), p)) return 'Claude Code runs in a folder that contains your home folder or Claude Code\'s own data. Start it in the application\'s folder';
   }
   return null;
+}
+
+/** Whether this call writes or edits kronos-configuration.json in the output folder (it was allowed by the rules already). */
+function writesConfiguration(current) {
+  const p = input.tool_input?.file_path;
+  if ((input.tool_name !== 'Write' && input.tool_name !== 'Edit') || typeof p !== 'string' || !current.outputDir) return false;
+  return fold(path.resolve(projectDir, p)) === fold(path.join(current.outputDir, 'kronos-configuration.json'));
 }
 
 function pluginVersion() {

@@ -5,14 +5,59 @@ import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, 
 import path from 'node:path';
 
 export const STATE_VERSION = 1;
-export const WORKFLOWS = ['integrate', 'check'];
+export const WORKFLOWS = ['integrate', 'check', 'implement'];
+export const PARTS = ['seed', 'audit', 'cleanup'];
+export const MANAGEMENT_AUTH = ['NONE', 'API_KEY', 'BEARER'];
 const SESSION_ID = /^[A-Za-z0-9-]{1,128}$/;
 const DAY = 24 * 60 * 60 * 1000;
 
 /** The workflow a typed prompt starts, or null. Only the plugin's own, namespaced commands count. */
 export function typedWorkflow(prompt) {
-  const m = /^\s*\/kronos:(integrate|check)(?=\s|$)/.exec(typedText(prompt) ?? '');
-  return m ? m[1] : null;
+  return typedCommand(prompt)?.workflow ?? null;
+}
+
+/** The typed command: its workflow and the rest of its line (the arguments), or null. Later lines are free text. */
+export function typedCommand(prompt) {
+  const m = /^\s*\/kronos:(integrate|check|implement)(?=\s|$)([^\r\n]*)/.exec(typedText(prompt) ?? '');
+  return m ? { workflow: m[1], args: m[2].trim() } : null;
+}
+
+export const IMPLEMENT_USAGE = '/kronos:implement seed audit cleanup [--management-auth NONE|API_KEY|BEARER] [--management-header <header name>]';
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/;
+
+/**
+ * The approval that /kronos:implement was typed with: the parts to build and an optional management authentication.
+ * Anything else on the line refuses the command, so that only words the participant chose can widen the session.
+ */
+export function parseImplement(args) {
+  const tokens = String(args ?? '').split(/[\s,]+/).filter(Boolean);
+  const parts = [];
+  let managementAuth = null;
+  let managementHeader = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    const flag = /^(--management-auth|--management-header)(?:=(.*))?$/.exec(t);
+    if (flag) {
+      const value = flag[2] ?? tokens[++i];
+      if (!value) return { problem: `${flag[1]} needs a value` };
+      if (flag[1] === '--management-auth') {
+        if (managementAuth) return { problem: '--management-auth is given twice' };
+        managementAuth = value.toUpperCase().replace('-', '_');
+        if (!MANAGEMENT_AUTH.includes(managementAuth)) return { problem: `--management-auth must be NONE, API_KEY or BEARER, not "${value}"` };
+      } else {
+        if (managementHeader) return { problem: '--management-header is given twice' };
+        if (!HEADER_NAME.test(value)) return { problem: `"${value}" is not a header name` };
+        managementHeader = value;
+      }
+      continue;
+    }
+    const part = t.toLowerCase();
+    if (!PARTS.includes(part)) return { problem: `"${t}" is not a part that /kronos:implement builds (seed, audit, cleanup)` };
+    if (!parts.includes(part)) parts.push(part);
+  }
+  if (!parts.length) return { problem: 'name the parts to build: seed, audit, cleanup or several of them' };
+  if (managementHeader && managementAuth !== 'API_KEY') return { problem: '--management-header belongs to --management-auth API_KEY' };
+  return { implement: { parts, managementAuth, managementHeader } };
 }
 
 // Claude Code joins the text blocks of a prompt with a line break before UserPromptSubmit sees it. The VS Code extension puts
@@ -101,14 +146,17 @@ export function readState(file, sessionId, projectDir) {
   if (s.sessionId !== sessionId) return { problem: 'belongs to another session' };
   if (projectKey(s.projectDir ?? '') !== projectKey(projectDir)) return { problem: 'belongs to another project' };
   if (s.outputDir !== null && typeof s.outputDir !== 'string') return { problem: 'has an unreadable output folder' };
+  if (s.workflow === 'implement' && !(Array.isArray(s.implement?.parts) && s.implement.parts.length)) return { problem: 'names no approved parts' };
   return { state: s };
 }
 
-export function newState({ workflow, sessionId, projectDir, outputDir, portalUrl, transcriptPath, pluginVersion, how }) {
+export function newState({ workflow, sessionId, projectDir, outputDir, portalUrl, transcriptPath, pluginVersion, how, implement = null, note = null }) {
   const now = new Date().toISOString();
   return {
     version: STATE_VERSION,
     workflow,
+    ...(workflow === 'implement' ? { implement } : {}),
+    ...(note ? { note } : {}),
     sessionId,
     projectDir: path.resolve(projectDir),
     outputDir: outputDir ? path.resolve(projectDir, outputDir) : null,
@@ -141,12 +189,12 @@ export function workflowInTranscript(transcriptPath) {
       const r = JSON.parse(line);
       const c = r?.message?.content;
       if (r.type === 'user' && !r.isMeta && typeof c === 'string') {
-        const m = /<command-name>\/kronos:(integrate|check)<\/command-name>/.exec(c);
+        const m = /<command-name>\/kronos:(integrate|check|implement)<\/command-name>/.exec(c);
         if (m) found = m[1];
       }
       if (r.type === 'attachment' && r.attachment?.type === 'invoked_skills' && Array.isArray(r.attachment.skills)) {
         for (const skill of r.attachment.skills) {
-          const m = /^kronos:(integrate|check)$/.exec(skill?.name ?? '');
+          const m = /^kronos:(integrate|check|implement)$/.exec(skill?.name ?? '');
           if (m) found = m[1];
         }
       }
