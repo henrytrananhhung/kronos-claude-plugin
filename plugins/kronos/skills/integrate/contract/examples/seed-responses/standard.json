@@ -1,0 +1,13 @@
+{
+  "batchId": "20261216-101500-a1b2c3-trial",
+  "credentialsExpireAt": "2026-12-16T12:00:00Z",
+  "booking": { "open": true, "date": "2026-12-17", "price": 10 },
+  "spaces": [{ "spaceId": 12, "number": 12 }],
+  "users": [
+    {
+      "userId": "1001",
+      "headers": { "Authorization": "Bearer example-token-1001" },
+      "data": { "vehicleId": 2001, "initialBalance": 100 }
+    }
+  ]
+}

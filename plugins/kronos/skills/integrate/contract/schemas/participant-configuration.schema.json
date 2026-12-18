@@ -1,0 +1,318 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kronos-benchmark.local/schemas/participant-configuration.schema.json",
+  "title": "Participant configuration",
+  "description": "Describes one application to Kronos: where it is, how its seed answer maps to Kronos variables, and how its business APIs look. It never contains credentials.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["specVersion", "application", "managementAuth", "money", "operations"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "specVersion": { "const": "1" },
+    "application": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "baseUrl"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,62}$",
+          "description": "Short stable ID of small letters, digits and hyphens, for example team-x."
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "baseUrl": {
+          "type": "string",
+          "pattern": "^https?://[^/?#@\\s]+(/[^?#\\s]*)?$",
+          "description": "Address of the application, without query or login data."
+        }
+      }
+    },
+    "infrastructureAuth": {
+      "type": "object",
+      "description": "Protection in front of the application, such as Cloud Run IAM. Only NONE is supported in the local prototype.",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": { "type": { "enum": ["NONE"] } }
+    },
+    "applicationAuth": {
+      "type": "object",
+      "description": "How the test users log in at the business APIs. LOGIN_HEADERS, the default when missing: the Seed answer has login headers for every user, which Kronos sends with each of the user's requests. NONE: the business APIs need no login; Kronos sends no login header and needs no credentialsExpireAt. Independent of managementAuth, which is about seed, audit and cleanup.",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": { "type": { "enum": ["LOGIN_HEADERS", "NONE"] } }
+    },
+    "managementAuth": {
+      "description": "How Kronos proves itself at seed, audit and cleanup. BEARER: the management key is sent as Authorization: Bearer <key>. API_KEY: the key is sent alone in the header you name. NONE: no key; Kronos sends no header for it, so protect the endpoints in another way, for example an isolated test environment. The key itself is never part of the configuration. Independent of applicationAuth.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["BEARER", "API_KEY", "NONE"] },
+        "header": { "$ref": "#/$defs/headerName" }
+      },
+      "if": { "properties": { "type": { "const": "API_KEY" } } },
+      "then": { "required": ["header"] },
+      "else": { "properties": { "header": false } }
+    },
+    "managementPaths": {
+      "description": "Where seed, audit and cleanup are, below the base URL. Kronos always sends POST. A missing path means the standard one. The three paths must be different.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seed": { "$ref": "#/$defs/managementPath", "default": "/api/seed" },
+        "audit": { "$ref": "#/$defs/managementPath", "default": "/api/audit" },
+        "cleanup": { "$ref": "#/$defs/managementPath", "default": "/api/cleanup" }
+      }
+    },
+    "money": {
+      "description": "Unit of every amount in this configuration, in the seed request and response, and in deposit.amount.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["currency", "decimals", "unit"],
+      "properties": {
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$",
+          "description": "Three capital letters (ISO 4217), for example USD."
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4,
+          "description": "Digits after the decimal point: 2 for USD, 0 for VND."
+        },
+        "unit": {
+          "enum": ["MAJOR", "MINOR"],
+          "description": "MAJOR: 10 means 10 USD. MINOR: 1000 means 10 USD."
+        }
+      }
+    },
+    "seed": { "$ref": "#/$defs/seed" },
+    "operations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reserve", "deposit", "spaces"],
+      "properties": {
+        "reserve": { "$ref": "#/$defs/operation" },
+        "deposit": { "$ref": "#/$defs/operation" },
+        "spaces": { "$ref": "#/$defs/operation", "required": ["board"] }
+      }
+    }
+  },
+  "$defs": {
+    "jsonPointer": {
+      "type": "string",
+      "pattern": "^(/([^~/]|~[01])*)*$",
+      "description": "JSON Pointer (RFC 6901), for example /data/requestId. An empty text means the whole document."
+    },
+    "managementPath": {
+      "type": "string",
+      "pattern": "^/(?!/)[^?#\\s]*$",
+      "maxLength": 1000,
+      "description": "Path without host, query or placeholders, for example /internal/benchmark/seed."
+    },
+    "headerName": {
+      "type": "string",
+      "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}$",
+      "description": "Name of an HTTP header: letters, digits and hyphens, without spaces."
+    },
+    "scalar": { "type": ["string", "number", "boolean", "null"] },
+    "allowedValues": {
+      "anyOf": [
+        { "$ref": "#/$defs/scalar" },
+        { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/scalar" } }
+      ]
+    },
+    "seed": {
+      "description": "Only needed when the application does not use the standard seed format.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["body"],
+          "properties": {
+            "body": { "type": "object", "description": "JSON body with placeholders such as {{seed.offset}}." }
+          }
+        },
+        "response": { "$ref": "#/$defs/seedResponseMapping" }
+      }
+    },
+    "seedResponseMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["booking", "spaces", "users"],
+      "properties": {
+        "credentialsExpireAt": { "$ref": "#/$defs/jsonPointer" },
+        "booking": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["open", "date", "price"],
+          "properties": {
+            "open": { "$ref": "#/$defs/jsonPointer" },
+            "date": { "$ref": "#/$defs/jsonPointer" },
+            "price": { "$ref": "#/$defs/jsonPointer" }
+          }
+        },
+        "spaces": {
+          "type": "object",
+          "description": "Pointers inside one item start at that item.",
+          "additionalProperties": false,
+          "required": ["items", "spaceId", "number"],
+          "properties": {
+            "items": { "$ref": "#/$defs/jsonPointer" },
+            "spaceId": { "$ref": "#/$defs/jsonPointer" },
+            "number": { "$ref": "#/$defs/jsonPointer" },
+            "data": { "$ref": "#/$defs/dataMapping" }
+          }
+        },
+        "users": {
+          "type": "object",
+          "description": "Pointers inside one item start at that item.",
+          "additionalProperties": false,
+          "required": ["items", "userId", "data"],
+          "properties": {
+            "items": { "$ref": "#/$defs/jsonPointer" },
+            "userId": { "$ref": "#/$defs/jsonPointer" },
+            "headers": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 10,
+              "propertyNames": { "$ref": "#/$defs/headerName" },
+              "additionalProperties": { "$ref": "#/$defs/headerSource" }
+            },
+            "data": { "$ref": "#/$defs/dataMapping", "required": ["initialBalance"] }
+          }
+        }
+      }
+    },
+    "dataMapping": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
+        "description": "A name starts with a letter and has only letters, digits, _ and -."
+      },
+      "additionalProperties": { "$ref": "#/$defs/jsonPointer" }
+    },
+    "headerSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "$ref": "#/$defs/jsonPointer" },
+        "prefix": {
+          "type": "string",
+          "maxLength": 50,
+          "description": "Text in front of the value, for example \"Bearer \"."
+        }
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "path", "outcomes"],
+      "properties": {
+        "method": { "enum": ["GET", "POST", "PUT", "PATCH"] },
+        "path": {
+          "type": "string",
+          "pattern": "^/(?!/)[^?#\\s]*$",
+          "maxLength": 1000,
+          "description": "Path below the base URL. It starts with / and has no query and no spaces. Parameters belong in \"query\"."
+        },
+        "query": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } },
+        "headers": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/headerName" },
+          "additionalProperties": { "type": "string", "maxLength": 2000 }
+        },
+        "body": { "type": ["object", "array"] },
+        "correlation": { "$ref": "#/$defs/correlation" },
+        "outcomes": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/outcome" } },
+        "board": { "$ref": "#/$defs/board" },
+        "publicAccess": {
+          "type": "boolean",
+          "description": "true when this API works without a login on purpose, for example a public list of spaces. Kronos then does not test whether it refuses a request without a login. Missing means false. The load always sends the login."
+        }
+      }
+    },
+    "correlation": {
+      "description": "Where to find the ID that links a request with the audit.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from"],
+      "properties": {
+        "from": {
+          "enum": ["request", "response.body", "response.header"],
+          "description": "request: the request carries {{operation.uuid}}."
+        },
+        "path": { "$ref": "#/$defs/jsonPointer", "description": "For response.body." },
+        "name": { "$ref": "#/$defs/headerName", "description": "For response.header." }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "from": { "const": "response.body" } } },
+          "then": { "required": ["path"] },
+          "else": { "properties": { "path": false } }
+        },
+        {
+          "if": { "properties": { "from": { "const": "response.header" } } },
+          "then": { "required": ["name"] },
+          "else": { "properties": { "name": false } }
+        }
+      ]
+    },
+    "outcome": {
+      "description": "One response rule. The first rule that matches decides. An answer without a matching rule is a technical error.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["as", "status"],
+      "properties": {
+        "as": { "enum": ["SUCCESS", "REJECTED", "PENDING", "CAPACITY_ERROR"] },
+        "reason": {
+          "enum": ["SPACE_TAKEN", "ALREADY_HAS_SPACE", "INSUFFICIENT_BALANCE", "BOOKING_CLOSED", "OTHER"],
+          "description": "Only for REJECTED."
+        },
+        "status": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 200, "maximum": 599 }
+        },
+        "where": {
+          "description": "Conditions on the JSON body: a JSON Pointer and the allowed value or values. All must match.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/jsonPointer" },
+          "additionalProperties": { "$ref": "#/$defs/allowedValues" }
+        },
+        "whereHeader": {
+          "description": "Conditions on response headers. All must match.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/headerName" },
+          "additionalProperties": { "$ref": "#/$defs/allowedValues" }
+        }
+      },
+      "if": { "properties": { "as": { "const": "REJECTED" } }, "required": ["as"] },
+      "then": { "required": ["reason"] },
+      "else": { "properties": { "reason": false } }
+    },
+    "board": {
+      "description": "How to read the parking board. One answer must contain all spaces. Pointers inside one item start at that item.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items", "spaceId", "reservedWhen"],
+      "properties": {
+        "items": { "$ref": "#/$defs/jsonPointer" },
+        "spaceId": { "$ref": "#/$defs/jsonPointer" },
+        "reservedWhen": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/jsonPointer" },
+          "additionalProperties": { "$ref": "#/$defs/allowedValues" }
+        }
+      }
+    }
+  }
+}

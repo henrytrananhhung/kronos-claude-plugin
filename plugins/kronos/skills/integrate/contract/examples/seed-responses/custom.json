@@ -1,0 +1,6 @@
+{
+  "loginValidUntil": "2026-12-16T12:00:00Z",
+  "window": { "isOpen": true, "day": "2026-12-17", "fee": 10.00 },
+  "slots": [{ "ref": 12, "label": 12 }],
+  "accounts": [{ "id": 1001, "car_id": 2001, "accessToken": "example-token-1001", "balance": 100 }]
+}

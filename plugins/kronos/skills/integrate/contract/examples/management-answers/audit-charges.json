@@ -1,0 +1,8 @@
+{
+  "batchId": "20261216-101500-a1b2c3-trial",
+  "section": "charges",
+  "items": [
+    { "chargeId": "C-900", "userId": "1001", "reservationId": "R-501", "amountMinor": 1000 }
+  ],
+  "nextCursor": null
+}

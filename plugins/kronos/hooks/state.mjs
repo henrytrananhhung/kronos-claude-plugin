@@ -1,0 +1,194 @@
+// Session state of the Kronos guard: where it lives, how it is written, read, re-armed and cleaned up.
+// One file per session and project: <plugin data>/sessions/<project key>/<session ID>.json. Only these hooks write it.
+import { createHash } from 'node:crypto';
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import path from 'node:path';
+
+export const STATE_VERSION = 1;
+export const WORKFLOWS = ['integrate', 'check'];
+const SESSION_ID = /^[A-Za-z0-9-]{1,128}$/;
+const DAY = 24 * 60 * 60 * 1000;
+
+/** The workflow a typed prompt starts, or null. Only the plugin's own, namespaced commands count. */
+export function typedWorkflow(prompt) {
+  const m = typeof prompt === 'string' ? /^\s*\/kronos:(integrate|check)(?=\s|$)/.exec(prompt) : null;
+  return m ? m[1] : null;
+}
+
+export function projectKey(projectDir) {
+  const p = path.resolve(projectDir);
+  return createHash('sha256').update(process.platform === 'win32' ? p.toLowerCase() : p).digest('hex').slice(0, 32);
+}
+
+/** The state file of a session in a project, or null when the session ID cannot be a file name. */
+export function statePath(dataDir, projectDir, sessionId) {
+  if (!dataDir || !projectDir || typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) return null;
+  return path.join(dataDir, 'sessions', projectKey(projectDir), sessionId + '.json');
+}
+
+/** Writes the state atomically: a temporary file in the same folder, then a rename. Reads it back to prove it. */
+export function writeState(file, state) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const fd = openSync(tmp, 'wx');
+  try {
+    writeSync(fd, JSON.stringify(state, null, 2) + '\n');
+  } finally {
+    closeSync(fd);
+  }
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(tmp, file);
+      break;
+    } catch (e) {
+      // Windows refuses a rename while another process reads the target; the guard only holds it for a moment.
+      if (attempt >= 20 || (e.code !== 'EPERM' && e.code !== 'EACCES' && e.code !== 'EBUSY')) {
+        try { unlinkSync(tmp); } catch { /* already gone */ }
+        throw e;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  const back = readState(file, state.sessionId, state.projectDir);
+  if (back.problem) throw new Error('the state could not be read back: ' + back.problem);
+  return back.state;
+}
+
+/** Reads and checks a state file. A file that exists but cannot be trusted gives a problem, never null. */
+export function readState(file, sessionId, projectDir) {
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') return { state: null };
+    return { problem: `cannot be read (${e.code ?? 'error'})` };
+  }
+  let s;
+  try {
+    s = JSON.parse(text);
+  } catch {
+    return { problem: 'is damaged' };
+  }
+  if (!s || typeof s !== 'object' || s.version !== STATE_VERSION) return { problem: 'has an unknown version' };
+  if (!WORKFLOWS.includes(s.workflow)) return { problem: 'names no Kronos workflow' };
+  if (s.sessionId !== sessionId) return { problem: 'belongs to another session' };
+  if (projectKey(s.projectDir ?? '') !== projectKey(projectDir)) return { problem: 'belongs to another project' };
+  if (s.outputDir !== null && typeof s.outputDir !== 'string') return { problem: 'has an unreadable output folder' };
+  return { state: s };
+}
+
+export function newState({ workflow, sessionId, projectDir, outputDir, portalUrl, transcriptPath, pluginVersion, how }) {
+  const now = new Date().toISOString();
+  return {
+    version: STATE_VERSION,
+    workflow,
+    sessionId,
+    projectDir: path.resolve(projectDir),
+    outputDir: outputDir ? path.resolve(projectDir, outputDir) : null,
+    portalUrl: portalUrl || null,
+    transcriptPath: transcriptPath || null,
+    pluginVersion: pluginVersion || null,
+    startedBy: how,
+    since: now,
+  };
+}
+
+/**
+ * The last Kronos workflow of a conversation, from its transcript, or null. Two kinds of record count: the participant's
+ * typed command, and Claude Code's record of the skills it keeps in the conversation after /compact (a fork copies only
+ * what follows the last compaction). Tool results and Claude's own text never count. The transcript's layout is Claude
+ * Code's and not documented; the plugin's tests show it for 2.1.351.
+ */
+export function workflowInTranscript(transcriptPath) {
+  let text;
+  try {
+    text = readFileSync(transcriptPath, 'utf8');
+  } catch {
+    return null;
+  }
+  if (!text.includes('kronos:')) return null;
+  let found = null;
+  for (const line of text.split('\n')) {
+    if (!line.includes('kronos:')) continue;
+    try {
+      const r = JSON.parse(line);
+      const c = r?.message?.content;
+      if (r.type === 'user' && !r.isMeta && typeof c === 'string') {
+        const m = /<command-name>\/kronos:(integrate|check)<\/command-name>/.exec(c);
+        if (m) found = m[1];
+      }
+      if (r.type === 'attachment' && r.attachment?.type === 'invoked_skills' && Array.isArray(r.attachment.skills)) {
+        for (const skill of r.attachment.skills) {
+          const m = /^kronos:(integrate|check)$/.exec(skill?.name ?? '');
+          if (m) found = m[1];
+        }
+      }
+    } catch {
+      /* not a record */
+    }
+  }
+  return found;
+}
+
+/**
+ * Removes state that can no longer protect anything: sessions whose transcript is gone (they cannot be resumed), damaged
+ * files and stale temporary files. Only files older than a week are touched, so a running session never loses its state.
+ */
+export function cleanup(dataDir, now = Date.now(), keepMs = 7 * DAY) {
+  const removed = [];
+  const root = path.join(dataDir, 'sessions');
+  let projects = [];
+  try {
+    projects = readdirSync(root);
+  } catch {
+    return removed;
+  }
+  for (const project of projects) {
+    const dir = path.join(root, project);
+    let names = [];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try {
+        const age = now - statSync(file).mtimeMs;
+        let obsolete = false;
+        if (name.endsWith('.tmp')) obsolete = age > DAY;
+        else if (name.endsWith('.pending')) obsolete = age > keepMs;
+        else if (name.endsWith('.json') && age > keepMs) {
+          let s = null;
+          try {
+            s = JSON.parse(readFileSync(file, 'utf8'));
+          } catch {
+            /* damaged */
+          }
+          obsolete = !s?.transcriptPath || !exists(s.transcriptPath);
+        }
+        if (obsolete) {
+          unlinkSync(file);
+          removed.push(path.join(project, name));
+        }
+      } catch {
+        /* another session may be working on it */
+      }
+    }
+    try {
+      rmdirSync(dir); // only when empty
+    } catch {
+      /* not empty */
+    }
+  }
+  return removed;
+}
+
+function exists(p) {
+  try {
+    statSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}

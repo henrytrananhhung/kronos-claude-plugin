@@ -1,0 +1,16 @@
+{
+  "batchId": "20261216-101500-a1b2c3-trial",
+  "section": "accounts",
+  "items": [
+    {
+      "userId": "1001",
+      "vehicleRef": 2001,
+      "openingMinor": 10000,
+      "depositCount": 1,
+      "depositMinor": 2500,
+      "chargedMinor": 1000,
+      "closingMinor": 11500
+    }
+  ],
+  "nextCursor": null
+}

@@ -1,0 +1,8 @@
+{
+  "batchId": "20261216-101500-a1b2c3-trial",
+  "section": "reservations",
+  "items": [
+    { "reservationId": "R-501", "userId": "1001", "vehicleRef": 2001, "spaceId": 12, "date": "2026-12-17" }
+  ],
+  "nextCursor": null
+}

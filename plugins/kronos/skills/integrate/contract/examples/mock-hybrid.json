@@ -1,0 +1,39 @@
+{
+  "specVersion": "1",
+  "application": { "id": "mock-hybrid", "name": "Kronos mock, hybrid", "baseUrl": "http://mock-hybrid:8080" },
+  "managementAuth": { "type": "BEARER" },
+  "money": { "currency": "USD", "decimals": 2, "unit": "MAJOR" },
+  "operations": {
+    "reserve": {
+      "method": "POST",
+      "path": "/api/reservations",
+      "body": { "vehicleId": "{{user.data.vehicleId}}", "spaceId": "{{space.spaceId}}" },
+      "correlation": { "from": "response.body", "path": "/requestId" },
+      "outcomes": [
+        { "as": "PENDING", "status": [202] },
+        { "as": "REJECTED", "reason": "SPACE_TAKEN", "status": [409], "where": { "/code": "SPACE_ALREADY_RESERVED" } },
+        { "as": "REJECTED", "reason": "ALREADY_HAS_SPACE", "status": [409], "where": { "/code": "VEHICLE_ALREADY_RESERVED" } },
+        { "as": "CAPACITY_ERROR", "status": [429, 503] }
+      ]
+    },
+    "deposit": {
+      "method": "POST",
+      "path": "/api/wallet/deposits",
+      "headers": { "Idempotency-Key": "{{operation.uuid}}" },
+      "body": { "amount": "{{deposit.amount}}" },
+      "outcomes": [
+        { "as": "SUCCESS", "status": [200] },
+        { "as": "CAPACITY_ERROR", "status": [429, 503] }
+      ]
+    },
+    "spaces": {
+      "method": "GET",
+      "path": "/api/spaces",
+      "outcomes": [
+        { "as": "SUCCESS", "status": [200] },
+        { "as": "CAPACITY_ERROR", "status": [429, 503] }
+      ],
+      "board": { "items": "/spaces", "spaceId": "/id", "reservedWhen": { "/reserved": true } }
+    }
+  }
+}

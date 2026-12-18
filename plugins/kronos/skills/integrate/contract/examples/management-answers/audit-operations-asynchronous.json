@@ -1,0 +1,27 @@
+{
+  "batchId": "20261216-101500-a1b2c3-trial",
+  "section": "operations",
+  "items": [
+    {
+      "correlationId": "Q-7001",
+      "type": "RESERVE",
+      "userId": "1001",
+      "spaceId": 12,
+      "outcome": "SUCCESS",
+      "reason": null,
+      "reservationId": "R-501",
+      "completedAt": "2026-12-16T10:16:40Z"
+    },
+    {
+      "correlationId": "Q-7002",
+      "type": "RESERVE",
+      "userId": "1002",
+      "spaceId": 12,
+      "outcome": "REJECTED",
+      "reason": "SPACE_TAKEN",
+      "reservationId": null,
+      "completedAt": "2026-12-16T10:16:41Z"
+    }
+  ],
+  "nextCursor": null
+}

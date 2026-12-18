@@ -1,0 +1,15 @@
+{
+    "pluginVersion": "0.1.0",
+    "configurationSpecVersions": [
+        "1"
+    ],
+    "kronosSources": "6442e3a 2026-12-18",
+    "schemas": {
+        "participant-configuration.schema.json": "a0fa21c1e7b3be308028f54cc05bfedc1b31aac44ef261814d710b5042403fec",
+        "management-api.schema.json": "00550a3ebf161ee553fcce7c06303a4c00b017303d9ea3f1e39a643073a3b234"
+    },
+    "requires": {
+        "claudeCode": ">=2.1.351",
+        "node": ">=24"
+    }
+}

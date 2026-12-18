@@ -1,0 +1,37 @@
+{
+  "specVersion": "1",
+  "application": { "id": "async-example", "name": "Asynchronous application", "baseUrl": "https://async.example.com" },
+  "managementAuth": { "type": "BEARER" },
+  "money": { "currency": "VND", "decimals": 0, "unit": "MAJOR" },
+  "operations": {
+    "reserve": {
+      "method": "POST",
+      "path": "/bookings",
+      "body": { "slot": { "id": "{{space.spaceId}}" }, "plates": ["{{user.data.plate}}"] },
+      "correlation": { "from": "response.body", "path": "/data/requestId" },
+      "outcomes": [
+        { "as": "PENDING", "status": [202] },
+        { "as": "REJECTED", "reason": "SPACE_TAKEN", "status": [409] },
+        { "as": "CAPACITY_ERROR", "status": [429, 503] }
+      ]
+    },
+    "deposit": {
+      "method": "POST",
+      "path": "/wallet/commands",
+      "headers": { "X-Command-Id": "{{operation.uuid}}" },
+      "body": { "money": { "value": "{{deposit.amountText}}", "currency": "{{money.currency}}" } },
+      "correlation": { "from": "request" },
+      "outcomes": [
+        { "as": "PENDING", "status": [200], "where": { "/accepted": true } },
+        { "as": "CAPACITY_ERROR", "status": [429, 503] }
+      ]
+    },
+    "spaces": {
+      "method": "GET",
+      "path": "/zones/all/slots",
+      "query": { "day": "{{booking.date}}", "size": 80 },
+      "outcomes": [{ "as": "SUCCESS", "status": [200] }],
+      "board": { "items": "/data/slots", "spaceId": "/id", "reservedWhen": { "/state": ["BOOKED", "HELD"] } }
+    }
+  }
+}

@@ -1,0 +1,135 @@
+openapi: 3.1.0
+info:
+  title: Kronos management API
+  version: "1"
+  summary: Three endpoints that every benchmarked application implements.
+  description: |
+    Implement these endpoints inside your own application, in any language. Kronos calls them over HTTP with JSON.
+
+    - They create and remove test data and report what is stored. Offer them only in an isolated benchmark environment.
+    - A management key protects them, unless your configuration says `managementAuth` type `NONE`. Then Kronos sends no
+      key, and you protect the endpoints in another way. Never leave them open on a public address.
+    - Every call may be repeated safely. Kronos repeats a call after a timeout, 429 or 5xx.
+    - Answer within 60 seconds.
+    - Report facts from your database of record, never a verdict and never data from a cache.
+    - The paths below are the standard ones, under the base URL of your configuration. Other paths can be set in the
+      `managementPaths` part of your configuration. The method is always POST.
+    - The request and answer of seed can be mapped to your own format. Audit and cleanup have this format only.
+servers:
+  - url: https://your-application.example.com
+# One of the three, as in the managementAuth part of your configuration. The empty entry is managementAuth type NONE.
+security:
+  - bearerKey: []
+  - apiKey: []
+  - {}
+paths:
+  /api/seed:
+    post:
+      operationId: seed
+      summary: Create one page of test users
+      description: |
+        Creates users with one vehicle each, a funded wallet and, if your business APIs need a login, valid login data.
+
+        - Kronos asks for at most 250 users per call. Return exactly `count` users, starting at `offset`.
+        - The same batch and offset always return the same users. Fresh login data is allowed.
+        - Send all parking spaces and the booking information with every page. Space IDs may be any text or number.
+          The logical numbers are 1 to 80, each exactly once.
+        - The official presets need a price of USD 10. A trial and a custom benchmark accept any price.
+        - Open booking for this batch, whatever the time of day.
+        - Never delete data of another batch. Answer 409 SPACES_NOT_FREE when other reservations are in the way.
+
+        This is the standard format. If yours differs, describe it in the `seed` part of your configuration.
+      parameters:
+        - $ref: "#/components/parameters/ContractVersion"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "../schemas/management-api.schema.json#/$defs/SeedRequest" }
+      responses:
+        "200":
+          description: The users of this page
+          content:
+            application/json:
+              schema: { $ref: "../schemas/management-api.schema.json#/$defs/SeedResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: SPACES_NOT_FREE, or BATCH_CLOSED when the batch was already cleaned
+          content:
+            application/json:
+              schema: { $ref: "../schemas/management-api.schema.json#/$defs/Error" }
+  /api/audit:
+    post:
+      operationId: audit
+      summary: Report what is stored for a batch
+      description: |
+        Kronos first asks for section `status` until `settled` is true, then reads the other sections page by page.
+
+        The facts must not change while `settled` is true, so every page belongs to the same state.
+        If your application does not store a kind of record, say so in `evidence`. Do not make up records. Kronos reads
+        `charges` only when `evidence.charges` is `TRANSACTIONS`, and `operations` always. Synchronous applications
+        answer `operations` with an empty list.
+      parameters:
+        - $ref: "#/components/parameters/ContractVersion"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "../schemas/management-api.schema.json#/$defs/AuditRequest" }
+      responses:
+        "200":
+          description: AuditStatus for section status, AuditPage for every other section
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "../schemas/management-api.schema.json#/$defs/AuditStatus"
+                  - $ref: "../schemas/management-api.schema.json#/$defs/AuditPage"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/cleanup:
+    post:
+      operationId: cleanup
+      summary: Remove everything that belongs to a batch
+      description: |
+        Removes the data of this batch only, including caches, queued work and retries.
+
+        After `CLEAN`, nothing of this batch may ever change any state again. Late background work must do nothing.
+        Answer `IN_PROGRESS` while work is still being stopped; Kronos asks again.
+        An unknown or already cleaned batch is also `CLEAN`.
+      parameters:
+        - $ref: "#/components/parameters/ContractVersion"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "../schemas/management-api.schema.json#/$defs/CleanupRequest" }
+      responses:
+        "200":
+          description: Progress of the cleanup
+          content:
+            application/json:
+              schema: { $ref: "../schemas/management-api.schema.json#/$defs/CleanupResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+components:
+  securitySchemes:
+    bearerKey:
+      type: http
+      scheme: bearer
+      description: managementAuth type BEARER
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: managementAuth type API_KEY. The header name is configurable.
+  parameters:
+    ContractVersion:
+      name: X-Kronos-Contract-Version
+      in: header
+      required: true
+      schema: { const: "1" }
+  responses:
+    Unauthorized:
+      description: The management key is missing or wrong. Does not occur with managementAuth type NONE
+      content:
+        application/json:
+          schema: { $ref: "../schemas/management-api.schema.json#/$defs/Error" }

@@ -1,0 +1,66 @@
+{
+  "specVersion": "1",
+  "application": { "id": "mock-custom-api", "name": "Kronos mock, custom seed and business APIs", "baseUrl": "http://mock-custom:8080" },
+  "managementAuth": { "type": "API_KEY", "header": "X-Benchmark-Key" },
+  "managementPaths": {
+    "seed": "/internal/benchmark/prepare",
+    "audit": "/internal/benchmark/facts",
+    "cleanup": "/internal/benchmark/reset"
+  },
+  "money": { "currency": "USD", "decimals": 2, "unit": "MAJOR" },
+  "seed": {
+    "request": {
+      "body": {
+        "batch": "{{batch.id}}",
+        "page": { "from": "{{seed.offset}}", "size": "{{seed.count}}", "of": "{{seed.totalUsers}}" },
+        "wallet": { "openingCents": "{{seed.initialBalanceMinor}}", "currency": "{{money.currency}}" },
+        "slots": "{{seed.requiredSpaces}}",
+        "loginUntil": "{{seed.credentialsValidUntil}}"
+      }
+    },
+    "response": {
+      "credentialsExpireAt": "/loginValidUntil",
+      "booking": { "open": "/window/isOpen", "date": "/window/day", "price": "/window/fee" },
+      "spaces": { "items": "/slots", "spaceId": "/ref", "number": "/label" },
+      "users": {
+        "items": "/accounts",
+        "userId": "/id",
+        "headers": { "X-Session-Token": { "path": "/accessToken" } },
+        "data": { "vehicleId": "/car_id", "initialBalance": "/balance" }
+      }
+    }
+  },
+  "operations": {
+    "reserve": {
+      "method": "PUT",
+      "path": "/v2/lots/{{space.spaceId}}/claim",
+      "body": { "car": { "id": "{{user.data.vehicleId}}" }, "day": "{{booking.date}}", "confirmed": true },
+      "correlation": { "from": "response.header", "name": "X-Claim-Number" },
+      "outcomes": [
+        { "as": "SUCCESS", "status": [200], "where": { "/result": "OK" } },
+        { "as": "REJECTED", "reason": "SPACE_TAKEN", "status": [200], "where": { "/result": "DENIED", "/why": "OCCUPIED" } },
+        { "as": "REJECTED", "reason": "ALREADY_HAS_SPACE", "status": [200], "where": { "/result": "DENIED", "/why": "ONE_PER_CAR" } },
+        { "as": "CAPACITY_ERROR", "status": [429, 503] }
+      ]
+    },
+    "deposit": {
+      "method": "POST",
+      "path": "/v2/balance/top-ups",
+      "body": { "requestId": "{{operation.uuid}}", "cents": "{{deposit.amountMinor}}", "note": "Batch {{batch.id}}" },
+      "outcomes": [
+        { "as": "SUCCESS", "status": [200], "where": { "/result": "OK" } },
+        { "as": "CAPACITY_ERROR", "status": [429, 503] }
+      ]
+    },
+    "spaces": {
+      "method": "GET",
+      "path": "/v2/lots",
+      "query": { "day": "{{booking.date}}" },
+      "outcomes": [
+        { "as": "SUCCESS", "status": [200] },
+        { "as": "CAPACITY_ERROR", "status": [429, 503] }
+      ],
+      "board": { "items": "/data/lots", "spaceId": "/ref", "reservedWhen": { "/state": "TAKEN" } }
+    }
+  }
+}

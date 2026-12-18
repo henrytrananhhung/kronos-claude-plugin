@@ -1,0 +1,15 @@
+{
+  "batchId": "20261216-101500-a1b2c3-trial",
+  "section": "status",
+  "settled": true,
+  "outstanding": 0,
+  "snapshotAt": "2026-12-16T10:17:02Z",
+  "serverTime": "2026-12-16T10:17:02Z",
+  "source": "postgresql",
+  "targetDate": "2026-12-17",
+  "priceMinor": 1000,
+  "currency": "USD",
+  "totals": { "reservations": 1, "charges": 1, "accounts": 1, "operations": 0 },
+  "otherReservationsOnTargetDate": 0,
+  "evidence": { "charges": "TRANSACTIONS", "balances": "AVAILABLE" }
+}

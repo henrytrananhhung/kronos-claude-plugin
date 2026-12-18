@@ -1,0 +1,12 @@
+{
+  "name": "kronos-benchmark",
+  "owner": { "name": "Kronos Benchmark" },
+  "description": "The Kronos plugin for Claude Code, which connects parking applications to the Kronos benchmark.",
+  "plugins": [
+    {
+      "name": "kronos",
+      "source": "./plugins/kronos",
+      "description": "Reads a parking application's source code and writes a Kronos configuration with findings."
+    }
+  ]
+}
