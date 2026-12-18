@@ -15,9 +15,15 @@ export function typedWorkflow(prompt) {
   return m ? m[1] : null;
 }
 
-export function projectKey(projectDir) {
+/**
+ * The key of a project's sessions. Windows and macOS find a folder whatever the letter case and Unicode form of its name
+ * (Claude Code keeps the spelling that was typed), so every spelling of one folder gets the same key there. On a
+ * case-sensitive macOS volume two folders may then share a key: that adds protection, never removes it.
+ */
+export function projectKey(projectDir, platform = process.platform) {
   const p = path.resolve(projectDir);
-  return createHash('sha256').update(process.platform === 'win32' ? p.toLowerCase() : p).digest('hex').slice(0, 32);
+  const id = platform === 'win32' || platform === 'darwin' ? p.normalize('NFC').toLowerCase() : p;
+  return createHash('sha256').update(id).digest('hex').slice(0, 32);
 }
 
 /** The state file of a session in a project, or null when the session ID cannot be a file name. */

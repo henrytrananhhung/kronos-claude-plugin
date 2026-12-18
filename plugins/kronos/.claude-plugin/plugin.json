@@ -1,6 +1,6 @@
 {
   "name": "kronos",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Connect a parking application to the Kronos benchmark: Claude reads its source code and writes a Kronos configuration that the Kronos portal imports unchanged, with a report of what it found and what is missing.",
   "author": { "name": "Kronos Benchmark" },
   "keywords": ["kronos", "benchmark", "integration", "configuration"],

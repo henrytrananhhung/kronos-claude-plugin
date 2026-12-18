@@ -106,7 +106,28 @@ export function secretLines(text, fileName = '') {
 
 const lineList = (lines) => (lines.length > 8 ? `${lines.slice(0, 8).join(', ')} and ${lines.length - 8} more` : lines.join(', '));
 
-/** Why an output folder cannot be used, or null. It must be a real, plain folder that holds only Kronos files. */
+/**
+ * Files that a file manager puts into a folder that a person opens: Finder (.DS_Store), Windows Explorer (Thumbs.db,
+ * desktop.ini) and KDE Dolphin (.directory). Only these exact names count, and only as a plain file with one name; a
+ * link, a folder or a hard link with such a name still counts as another entry. They are never written: only the two
+ * output files may be.
+ */
+const OS_METADATA = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini', '.directory']);
+
+export function osMetadata(dir, name) {
+  if (!OS_METADATA.has(name)) return false;
+  try {
+    const l = lstatSync(path.join(dir, name));
+    return l.isFile() && l.nlink === 1;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why an output folder cannot be used, or null. It must be a real, plain folder that holds only Kronos files, apart
+ * from the file managers' own files above.
+ */
 export function checkOutputDir(outputDir, projectDir, ctx = {}) {
   if (!outputDir) return 'no output folder is configured. Set output_dir with /plugin configure kronos@kronos-benchmark';
   const odd = oddPath(outputDir);
@@ -116,13 +137,15 @@ export function checkOutputDir(outputDir, projectDir, ctx = {}) {
   if (lstatSync(dir).isSymbolicLink()) return 'the output folder is a link or junction. Use a plain folder';
   if (!statSync(dir).isDirectory()) return 'the output folder is not a folder';
   const real = realpathSync.native(dir);
-  if (!same(real, dir)) return 'the output folder resolves to another place (a link or junction in its path)';
+  if (!same(real, dir)) {
+    return `the output folder resolves to another place (a link or junction in its path, or another letter case): ${real}. Set output_dir to exactly that path`;
+  }
   const project = realPath(projectDir);
   if (within(project, real)) return 'the output folder must not be the project or contain it';
   for (const root of [ctx.pluginRoot, ...forbiddenRoots(ctx)]) {
     if (root && within(real, realPath(root))) return 'the output folder must not be inside the plugin or Claude Code\'s own folders';
   }
-  const others = readdirSync(real).filter((n) => !KRONOS_FILES.has(n));
+  const others = readdirSync(real).filter((n) => !KRONOS_FILES.has(n) && !osMetadata(real, n));
   if (others.length) return `the output folder must hold only Kronos files; it also holds ${others.length} other entries`;
   return null;
 }

@@ -33,6 +33,8 @@ const pass = () => process.exit(0);
 const deny = (reason) => emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: PREFIX + reason } });
 const block = (reason) => emit({ decision: 'block', reason: 'Kronos did not start: ' + reason });
 const nodeTooOld = () => Number(process.versions.node.split('.')[0]) < 24;
+// Windows and macOS find a folder whatever the letter case and Unicode form of its name; so does the guard (see projectKey).
+const fold = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? path.resolve(p).normalize('NFC').toLowerCase() : path.resolve(p));
 
 const KRONOS_COMMAND = /^\s*\/kronos:(integrate|check)(?=\s|$)/;
 let state = null; // the module ./state.mjs, loaded inside the try
@@ -72,8 +74,7 @@ async function onPrompt() {
   if (!workflow) return;
   if (nodeTooOld()) block(`Node.js 24 or newer is needed; this is ${process.versions.node}`);
   if (!dataDir) block('the plugin\'s data folder is not available to its hooks');
-  const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
-  if (norm(dataDir) !== norm(documentedDataDir)) {
+  if (fold(dataDir) !== fold(documentedDataDir)) {
     block(`the plugin's data folder is not where its workflow check looks for it (${documentedDataDir}). Install kronos from the kronos-benchmark marketplace`);
   }
   if (!projectDir) block('the project folder is not known');
@@ -212,8 +213,7 @@ function protectedHere() {
 /** The same path as statePath() in state.mjs, with Node.js alone; the tests prove that both agree. */
 function stateFile(sessionId) {
   if (!dataDir || !projectDir || typeof sessionId !== 'string' || !/^[A-Za-z0-9-]{1,128}$/.test(sessionId)) return null;
-  const p = path.resolve(projectDir);
-  const key = createHash('sha256').update(process.platform === 'win32' ? p.toLowerCase() : p).digest('hex').slice(0, 32);
+  const key = createHash('sha256').update(fold(projectDir)).digest('hex').slice(0, 32);
   return path.join(dataDir, 'sessions', key, sessionId + '.json');
 }
 
@@ -231,12 +231,11 @@ function isFile(p) {
 
 /** The project must be an application folder, not a home folder or a folder above Claude Code's own data. */
 function checkProject(dir) {
-  const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
-  const p = norm(dir);
+  const p = fold(dir);
   const inside = (child, parent) => { const r = path.relative(parent, child); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
-  if (p === norm(path.parse(p).root)) return 'Claude Code runs in the root of a drive. Start it in the application\'s folder';
+  if (p === fold(path.parse(p).root)) return 'Claude Code runs in the root of a drive. Start it in the application\'s folder';
   for (const special of [os.homedir(), ctx.claudeDir, dataDir]) {
-    if (special && inside(norm(special), p)) return 'Claude Code runs in a folder that contains your home folder or Claude Code\'s own data. Start it in the application\'s folder';
+    if (special && inside(fold(special), p)) return 'Claude Code runs in a folder that contains your home folder or Claude Code\'s own data. Start it in the application\'s folder';
   }
   return null;
 }

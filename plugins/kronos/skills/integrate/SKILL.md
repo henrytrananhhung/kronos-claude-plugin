@@ -135,7 +135,9 @@ without finding it in the source.
 - `application.id`: small letters, digits and hyphens, from the application's name. `application.name`: a readable name.
 - `application.baseUrl`: the address that the team gives. Without one, use `http://host.docker.internal:<port>` with the
   port from the application's configuration, and say so in the findings. Kronos runs in a container, so `localhost` would
-  be the container itself. Never put a login into the address.
+  be the container itself. Never put a login into the address. If the application's configuration binds it to
+  `127.0.0.1` or `localhost` only, say in the findings that Kronos on Linux (Docker Engine) cannot reach it there, and
+  that the team decides where it listens; do not change it.
 - `managementAuth`: `BEARER`, `API_KEY` with the header name, or `NONE` only when Seed, Audit and Cleanup exist and the
   code really checks no key. When they do not exist yet, the team decides it when building them: leave the field out and
   name it under "Settings the team must supply". Kronos then shows this one missing field in step **Connection** of the

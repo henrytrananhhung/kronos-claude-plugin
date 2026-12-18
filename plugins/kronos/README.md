@@ -12,10 +12,22 @@ you choose.
 | You need | Why |
 |---|---|
 | Claude Code 2.1.351 or newer | The plugin uses its plugin settings and skills |
-| Node.js 24 or newer (an LTS version) | The plugin's protection runs with it. No packages are installed |
+| Node.js 24 or newer (an LTS version), as `node` for the program that starts Claude Code | The plugin's protection runs with it. No packages are installed. See below for each system |
 | Git, with read access to the plugin's private repository over HTTPS | Claude Code downloads and updates the plugin with your Git. Store your login with a credential helper, for example `gh auth login`, then `gh auth setup-git`. A `GITHUB_TOKEN` alone is not enough for updates in the background |
-| The address at which Kronos will reach your application | On the same computer as Kronos it is `http://host.docker.internal:<port>`, not `localhost` |
+| The address at which Kronos will reach your application | On the same computer as Kronos it is `http://host.docker.internal:<port>`, not `localhost`. With Docker Engine on Linux, the application must also listen on an address that containers reach (`0.0.0.0` or the bridge address), not only on `127.0.0.1`; the Kronos README explains it |
 | Somebody with access to the Kronos portal | For the import and the integration trial. That can be you |
+
+**Node.js and Git on your system.** Check with `node --version` and `git --version` in the terminal where you start
+Claude Code. If you start Claude Code from the Dock, the Start menu or an editor, that program must find the same `node`.
+
+| System | Node.js 24 or newer | Git and your login |
+|---|---|---|
+| Windows | The installer from nodejs.org | Git for Windows, which Claude Code needs anyway. Its credential manager asks for your GitHub login once |
+| macOS | The installer from nodejs.org, or Homebrew's `node`. Homebrew's `node@24` is not on the `PATH` until you add it. With nvm, the `node` of your terminal may be missing in programs started from the Dock: start Claude Code from the terminal | `xcode-select --install` (Apple's Git) or Homebrew's `git`, then `gh auth login` and `gh auth setup-git` |
+| Linux | nodejs.org, NodeSource or nvm. The `nodejs` packages of Debian 12 and Ubuntu 22.04 and 24.04 are too old | Your distribution's `git`, then `gh auth login` and `gh auth setup-git`. Without a credential helper, installing and updating fail |
+
+With Node.js 18 to 23 a Kronos command does not start and says why; other work is not affected. With an older Node.js,
+or none, the protection cannot run at all: see "When something fails".
 
 ## Install
 
@@ -49,7 +61,7 @@ are not set yet.
 
 | Setting | Required | Meaning |
 |---|---|---|
-| **Output folder** (`output_dir`) | Required | The only folder where Claude writes `kronos-configuration.json` and `kronos-findings.md`. Create an empty folder of its own first, outside your source code; it may hold only these Kronos files |
+| **Output folder** (`output_dir`) | Required | The only folder where Claude writes `kronos-configuration.json` and `kronos-findings.md`. Create an empty folder of its own first, outside your source code, for example in your home folder. It may hold only these Kronos files; the files that Finder (`.DS_Store`), Windows Explorer (`Thumbs.db`, `desktop.ini`) and KDE (`.directory`) add when you open it are ignored. Give its real path: on macOS not one in `/tmp` or `/var`, which are links. If Kronos says that the folder resolves to another place, set the path it names |
 | **Kronos portal address** (`portal_url`) | Optional | The Kronos portal that checks the configuration, for example `http://localhost:8090`. Setting it approves sending the configuration there, and only there: `https`, or `http` only for `localhost`; redirects are never followed. Leave it empty to send nothing; the configuration is then not validated |
 
 ## Run it
@@ -138,7 +150,7 @@ Commands that you run yourself with `!` are not checked.
 | Situation | What happens |
 |---|---|
 | The output folder is missing, not empty of other files, or the repository itself; or Claude Code runs in your home folder | The command does not start, with the reason |
-| Node.js is missing, the plugin's script fails or does not answer within 30 seconds | **Every tool call is refused in every Claude Code session of a repository where the plugin is enabled**, also in sessions without a Kronos command, and also in resumed and forked Kronos sessions. Claude Code says that the kronos hook failed. Install Node.js 24 or update the plugin. To work without it meanwhile, disable it for this repository: `claude plugin disable kronos@kronos-benchmark --scope local` |
+| Node.js is missing or older than 18, the plugin's script fails or does not answer within 30 seconds | **Every tool call is refused in every Claude Code session of a repository where the plugin is enabled**, also in sessions without a Kronos command, and also in resumed and forked Kronos sessions. Claude Code says that the kronos hook failed. Install Node.js 24 or update the plugin. To work without it meanwhile, disable it for this repository: `claude plugin disable kronos@kronos-benchmark --scope local` |
 | The same in a repository where the plugin is not enabled | Nothing changes: its hooks do not run there |
 | Hooks are turned off (`disableAllHooks`, or an organisation policy that allows only managed hooks), or the plugin is disabled | There is no protection at all. Do not run a Kronos command then |
 
