@@ -6,6 +6,8 @@
 //   workflow  PreToolUse, from the skills' frontmatter with onFailure "block": the same rules, and a refusal of every call
 //             when the protection the workflow needs is not there.
 // The fast path of an unprotected session reads its input, looks for one file and exits. It never writes anything.
+// A prompt starts a workflow only when the participant typed the command: at its start, or right after the one block the VS Code
+// extension puts before the typed text (state.mjs typedText). Selected or pasted text never starts one.
 // It imports only Node.js itself before its own try, so a damaged module of the plugin is caught like any other fault.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -36,7 +38,9 @@ const nodeTooOld = () => Number(process.versions.node.split('.')[0]) < 24;
 // Windows and macOS find a folder whatever the letter case and Unicode form of its name; so does the guard (see projectKey).
 const fold = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? path.resolve(p).normalize('NFC').toLowerCase() : path.resolve(p));
 
-const KRONOS_COMMAND = /^\s*\/kronos:(integrate|check)(?=\s|$)/;
+// A command at the start of any line: the typed text may follow the editor's block (state.mjs typedText decides). This only
+// selects prompts worth a closer look, and the prompts to refuse when the guard itself fails, which errs on the safe side.
+const KRONOS_COMMAND = /(?:^|\n)\s*\/kronos:(integrate|check)(?=\s|$)/;
 let state = null; // the module ./state.mjs, loaded inside the try
 let input = null;
 try {

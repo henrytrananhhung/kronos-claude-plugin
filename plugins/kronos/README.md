@@ -72,6 +72,9 @@ Open Claude Code in your application's repository, not in your home folder, and 
 /kronos:integrate <base URL> <configuration profile, or "default">
 ```
 
+This works in a terminal and in the Claude Code panel of VS Code, also with a file open or lines selected. Type the command
+at the start of your message: a command after other text, or inside selected or pasted text, starts nothing.
+
 Claude reads the plugin's reference files and your code, classifies what your application offers and writes the two files.
 Each time it writes the configuration, the plugin has your Kronos portal check it, and Claude corrects what Kronos reports.
 It does not change your code. Only you can start the command; Claude never starts it on

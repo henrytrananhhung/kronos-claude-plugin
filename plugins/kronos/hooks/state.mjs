@@ -11,8 +11,29 @@ const DAY = 24 * 60 * 60 * 1000;
 
 /** The workflow a typed prompt starts, or null. Only the plugin's own, namespaced commands count. */
 export function typedWorkflow(prompt) {
-  const m = typeof prompt === 'string' ? /^\s*\/kronos:(integrate|check)(?=\s|$)/.exec(prompt) : null;
+  const m = /^\s*\/kronos:(integrate|check)(?=\s|$)/.exec(typedText(prompt) ?? '');
   return m ? m[1] : null;
+}
+
+// Claude Code joins the text blocks of a prompt with a line break before UserPromptSubmit sees it. The VS Code extension puts
+// one block before the typed text: the open file, or the selected lines (wording of extension 2.1.352). Only those two are
+// removed. Anything else, such as pasted code, terminal output or a mention, stays, so the command must then start the prompt.
+const OPENED_FILE = /^<ide_opened_file>The user opened the file [^\n]* in the IDE\. This may or may not be related to the current task\.<\/ide_opened_file>\n/;
+const SELECTION_START = /^<ide_selection>The user selected the lines \d+ to \d+ from [^\n]*:\n/;
+const SELECTION_END = 'This may or may not be related to the current task.</ide_selection>\n';
+
+/**
+ * The text the participant typed, without the editor's block before it; null when it cannot be told apart. The selected
+ * lines are the team's own text and may hold anything, so a selection counts only when its end appears exactly once.
+ */
+export function typedText(prompt) {
+  if (typeof prompt !== 'string') return null;
+  const opened = OPENED_FILE.exec(prompt);
+  if (opened) return prompt.slice(opened[0].length);
+  if (!SELECTION_START.test(prompt)) return prompt;
+  const end = prompt.indexOf(SELECTION_END);
+  if (end < 0 || prompt.indexOf(SELECTION_END, end + 1) >= 0) return null;
+  return prompt.slice(end + SELECTION_END.length);
 }
 
 /**
