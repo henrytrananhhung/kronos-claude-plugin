@@ -1,7 +1,7 @@
 {
   "name": "kronos",
-  "version": "0.2.0",
-  "description": "Connect a parking application to the Kronos benchmark: Claude reads its source code and writes a Kronos configuration that the Kronos portal imports unchanged, with a report of what it found and what is missing; on request, it builds the missing Seed, Audit and Cleanup with your approval of each change.",
+  "version": "0.3.0",
+  "description": "Connect a parking application to the Kronos benchmark: Claude reads its source code and writes a Kronos configuration that the Kronos portal imports unchanged, with a report of what it found and what is missing; on request, it builds the missing Seed, Audit and Cleanup after you approve its plan, in Claude Code's permission mode of your choice. /kronos:exit returns the session to normal work.",
   "author": { "name": "Kronos Benchmark" },
   "keywords": ["kronos", "benchmark", "integration", "configuration"],
   "engines": { "claude-code": ">=2.1.352" },
@@ -9,7 +9,7 @@
     "output_dir": {
       "type": "directory",
       "title": "Output folder",
-      "description": "The only folder where Claude may write kronos-configuration.json and kronos-findings.md. Use an empty folder of its own, not your source folder.",
+      "description": "The only folder where Claude may write kronos-configuration.json and kronos-findings.md (and, during /kronos:implement, kronos-plan.json). Use an empty folder of its own, not your source folder.",
       "required": true
     },
     "portal_url": {

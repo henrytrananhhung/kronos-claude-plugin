@@ -1,5 +1,5 @@
 ---
-description: Build Seed, Audit or Cleanup that /kronos:integrate found missing, in the application's own code, with the team's approval of each change; then write and validate the Kronos configuration again. Start it yourself with /kronos:implement seed audit cleanup [--management-auth NONE|API_KEY|BEARER].
+description: Build Seed, Audit or Cleanup that /kronos:integrate found missing, in the application's own code, after the team approves the plan; then write and validate the Kronos configuration again. Start it yourself with /kronos:implement seed audit cleanup [--management-auth NONE|API_KEY|BEARER].
 argument-hint: "seed audit cleanup [--management-auth NONE|API_KEY|BEARER] [--management-header <name>]"
 disable-model-invocation: true
 allowed-tools: Read Grep Glob
@@ -30,24 +30,29 @@ These instructions apply only to this task. The team's own instructions about th
 
 ## Rules
 
-1. **The team approves every change.** Each write or edit of a project file opens Claude Code's confirmation dialog, in
-   every permission mode. A change the team refuses is final: do not try it again, and do not reach the same result
-   another way. Ask what they want instead, or leave the part unfinished and say so.
-2. **Only the approved parts, only what they need.** Seed, Audit and Cleanup as the [integration guide](../integrate/docs/integration-guide.md)
+1. **The team approves the plan, and Claude Code's mode decides the rest.** No project file changes before the team
+   approves `kronos-plan.json` (step 4) in Claude Code's dialog. Then the team's permission mode decides: in Manual mode
+   every change is asked; in Auto or accept-edits mode Claude Code's own permissions decide about the files of the plan.
+   A file outside the plan, and dependencies, builds, migrations, schemas, Docker and CI files, are always asked. The team
+   may switch modes at any time; you do not need to do anything about it.
+2. **A refused change is final.** Do not try it again, not in another file and not another way. Continue with the other work
+   of the plan that does not depend on it. Retry it only when the team asks for it in a later message; Claude Code then
+   asks them again. Report every refused change and what it leaves unfinished.
+3. **Only the approved parts, only what they need.** Seed, Audit and Cleanup as the [integration guide](../integrate/docs/integration-guide.md)
    and the [management API](../integrate/contract/openapi/management-api.yaml) describe them, built into the application's
-   own structure and conventions. Do not change the business APIs, tests you were not asked about, dependencies, the build
-   or the configuration of other features unless the plan names it and the team agreed. Prefer the application's existing
-   services, repositories and models.
-3. **The team chooses the management authentication.** See step 3, "Management authentication".
+   own structure and conventions. Do not change the business APIs, tests you were not asked about, dependencies, the build,
+   the database schema or the configuration of other features unless the plan names it and the team agreed. Prefer the
+   application's existing services, repositories, tables and models; never require a schema change or a new architecture.
+4. **The team chooses the management authentication.** See step 3, "Management authentication".
    Never choose `NONE`, `API_KEY` or `BEARER` yourself, and never create, suggest or write a key.
-4. **No secrets.** A key, token or password never appears in code, configuration, tests, comments, logs or either output
+5. **No secrets.** A key, token or password never appears in code, configuration, tests, comments, logs or either output
    file, also not as an example or a default. The code reads the key from a setting at run time. Files that may hold
    secrets are refused by the plugin, also for reading: name the setting the team must add instead.
-5. **No shell.** You cannot build, test or start the application, and you do not ask the team for a shell. The team builds it
+6. **No shell.** You cannot build, test or start the application, and you do not ask the team for a shell. The team builds it
    and the integration trial in Kronos shows whether it works.
-6. **Writing the configuration ends the source changes.** The plugin makes the session read-only for the project as soon as
-   `kronos-configuration.json` is written. Write it only when every approved change is done. After a resume or fork the
-   session is read-only too; source changes need `/kronos:implement` typed again.
+7. **Writing the configuration ends the source changes.** The plugin makes the session read-only for the project as soon as
+   `kronos-configuration.json` is written. Write it only when every approved change is done or refused. After a resume or
+   fork the session is read-only too; source changes need `/kronos:implement` typed again, and a new plan.
 
 ## Steps
 
@@ -100,9 +105,17 @@ How to build each mode:
 
 ### 4. Plan, then build
 
-First write the plan in your reply: the files you will create or change, the endpoints and their paths, the management
-authentication and the name of the setting for its key, and what the team must do afterwards. End your turn and wait for
-the team's answer. Build only after they agree, and only what the plan says.
+First explain the plan in your reply: the files you will create or change, the endpoints and their paths, the management
+authentication and the name of the setting for its key, and what the team must do afterwards. Then write it with Write to
+`kronos-plan.json` in the output folder, as one JSON object:
+
+```json
+{ "parts": ["seed", "audit", "cleanup"], "files": ["src/main/java/com/example/kronos/SeedController.java"], "summary": "One line" }
+```
+
+`files` lists every project file to create or change, relative to the project. Claude Code asks the team to approve this
+write; that approval is the plan's approval. An earlier `kronos-plan.json` approves nothing in this cycle. When you need a
+file the plan does not name, say why; Claude Code asks the team for it. Build only what the plan says.
 
 Then build. The meaning is fixed by the contract: Seed (guide section 4) creates a batch with its users, login data and the
 80 spaces numbered 1 to 80, with the booking date and price; Audit (section 5) reports stored facts, sections, pages and
@@ -111,8 +124,9 @@ cursors exactly as the management API says; Cleanup (section 6) removes the batc
 
 ### 5. Write the configuration again, read-only
 
-When every approved change is done, follow steps 2 to 6 of [/kronos:integrate](../integrate/SKILL.md) against the changed
-code, and write `kronos-configuration.json`. From this write on the project is read-only. `managementAuth` is the mode
+When every approved change is done or refused, follow steps 2 to 6 of [/kronos:integrate](../integrate/SKILL.md) against
+the changed code, and write `kronos-configuration.json` with Write, **also when its content stays the same**: this write ends
+the cycle and starts the validation. From this write on the project is read-only. `managementAuth` is the mode
 from step 3, with `header` for `API_KEY`. The plugin has Kronos check the file after each write; correct the
 configuration (never the code) until Kronos reports nothing, or only what the code cannot answer. Report only what the
 plugin's latest result says. Never write `kronos-validation.json`: only the plugin writes it.
@@ -125,7 +139,7 @@ Write `kronos-findings.md` with the outline of `/kronos:integrate`, step 7, and 
 - `NONE` as **Compatible**, with its risk: only the network protects Seed, Audit and Cleanup. It does not block the
   integration;
 - under "Settings the team must supply": the setting that holds the management key, by name, never a value;
-- what you could not finish, and changes the team refused.
+- under "Unfinished": what you could not finish, each change the team refused, and the part it leaves incomplete.
 
 ## Finish
 
@@ -133,3 +147,4 @@ Tell the team, in a few lines: what was built and where, the management authenti
 plugin's validation result, and the next steps: build and start the application, set the key in that setting if one is
 used, import `kronos-configuration.json` unchanged in the Kronos portal, enter the same key in step **Connection**, and
 run the integration trial. If the trial reports a problem in the code, `/kronos:implement` can be typed again.
+`/kronos:exit` returns this session to normal work.

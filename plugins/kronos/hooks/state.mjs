@@ -1,24 +1,26 @@
 // Session state of the Kronos guard: where it lives, how it is written, read, re-armed and cleaned up.
 // One file per session and project: <plugin data>/sessions/<project key>/<session ID>.json. Only these hooks write it.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import path from 'node:path';
 
 export const STATE_VERSION = 1;
 export const WORKFLOWS = ['integrate', 'check', 'implement'];
+/** The state a typed /kronos:exit leaves: no protection in this session, and the skills' own hooks let every call pass. */
+export const EXITED = 'exited';
 export const PARTS = ['seed', 'audit', 'cleanup'];
 export const MANAGEMENT_AUTH = ['NONE', 'API_KEY', 'BEARER'];
 const SESSION_ID = /^[A-Za-z0-9-]{1,128}$/;
 const DAY = 24 * 60 * 60 * 1000;
 
-/** The workflow a typed prompt starts, or null. Only the plugin's own, namespaced commands count. */
+/** The workflow a typed prompt starts ('exit' for /kronos:exit), or null. Only the plugin's own, namespaced commands count. */
 export function typedWorkflow(prompt) {
   return typedCommand(prompt)?.workflow ?? null;
 }
 
 /** The typed command: its workflow and the rest of its line (the arguments), or null. Later lines are free text. */
 export function typedCommand(prompt) {
-  const m = /^\s*\/kronos:(integrate|check|implement)(?=\s|$)([^\r\n]*)/.exec(typedText(prompt) ?? '');
+  const m = /^\s*\/kronos:(integrate|check|implement|exit)(?=\s|$)([^\r\n]*)/.exec(typedText(prompt) ?? '');
   return m ? { workflow: m[1], args: m[2].trim() } : null;
 }
 
@@ -142,20 +144,38 @@ export function readState(file, sessionId, projectDir) {
     return { problem: 'is damaged' };
   }
   if (!s || typeof s !== 'object' || s.version !== STATE_VERSION) return { problem: 'has an unknown version' };
-  if (!WORKFLOWS.includes(s.workflow)) return { problem: 'names no Kronos workflow' };
+  if (!WORKFLOWS.includes(s.workflow) && s.workflow !== EXITED) return { problem: 'names no Kronos workflow' };
   if (s.sessionId !== sessionId) return { problem: 'belongs to another session' };
   if (projectKey(s.projectDir ?? '') !== projectKey(projectDir)) return { problem: 'belongs to another project' };
   if (s.outputDir !== null && typeof s.outputDir !== 'string') return { problem: 'has an unreadable output folder' };
   if (s.workflow === 'implement' && !(Array.isArray(s.implement?.parts) && s.implement.parts.length)) return { problem: 'names no approved parts' };
+  if (s.workflow === 'implement' && !validCycle(s.implement)) return { problem: 'has an unreadable implementation cycle' };
   return { state: s };
 }
 
-export function newState({ workflow, sessionId, projectDir, outputDir, portalUrl, transcriptPath, pluginVersion, how, implement = null, note = null }) {
+/**
+ * One implementation cycle, from a typed /kronos:implement to the configuration written again: its own ID, the plan the
+ * team approved in it (null until then), the files added to it with approval, the files changed, the changes asked in
+ * Claude Code's dialog and not finished yet, the refused ones with the turn of the refusal, and the turn (one per prompt).
+ */
+export function newCycle(implement) {
+  return { ...implement, cycle: randomUUID(), turn: 0, plan: null, added: [], changed: [], asked: {}, refused: {} };
+}
+
+function validCycle(c) {
+  const list = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+  const map = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  return typeof c.cycle === 'string' && Number.isInteger(c.turn) && (c.plan === null || (map(c.plan) && list(c.plan.files)))
+    && list(c.added) && list(c.changed) && map(c.asked) && map(c.refused);
+}
+
+export function newState({ workflow, sessionId, projectDir, outputDir, portalUrl, transcriptPath, pluginVersion, how, implement = null, note = null, last = null }) {
   const now = new Date().toISOString();
   return {
     version: STATE_VERSION,
     workflow,
     ...(workflow === 'implement' ? { implement } : {}),
+    ...(last ? { last } : {}),
     ...(note ? { note } : {}),
     sessionId,
     projectDir: path.resolve(projectDir),
@@ -171,8 +191,9 @@ export function newState({ workflow, sessionId, projectDir, outputDir, portalUrl
 /**
  * The last Kronos workflow of a conversation, from its transcript, or null. Two kinds of record count: the participant's
  * typed command, and Claude Code's record of the skills it keeps in the conversation after /compact (a fork copies only
- * what follows the last compaction). Tool results and Claude's own text never count. The transcript's layout is Claude
- * Code's and not documented; the plugin's tests show it for 2.1.351.
+ * what follows the last compaction). Tool results and Claude's own text never count. A typed /kronos:exit that comes last
+ * gives null; in Claude Code's record of the skills it does not count, so an unclear order keeps the protection. The
+ * transcript's layout is Claude Code's and not documented; the plugin's tests show it for 2.1.351.
  */
 export function workflowInTranscript(transcriptPath) {
   let text;
@@ -189,7 +210,7 @@ export function workflowInTranscript(transcriptPath) {
       const r = JSON.parse(line);
       const c = r?.message?.content;
       if (r.type === 'user' && !r.isMeta && typeof c === 'string') {
-        const m = /<command-name>\/kronos:(integrate|check|implement)<\/command-name>/.exec(c);
+        const m = /<command-name>\/kronos:(integrate|check|implement|exit)<\/command-name>/.exec(c);
         if (m) found = m[1];
       }
       if (r.type === 'attachment' && r.attachment?.type === 'invoked_skills' && Array.isArray(r.attachment.skills)) {
@@ -202,7 +223,7 @@ export function workflowInTranscript(transcriptPath) {
       /* not a record */
     }
   }
-  return found;
+  return found === 'exit' ? null : found;
 }
 
 /**

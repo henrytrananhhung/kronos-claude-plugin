@@ -4,7 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const OUTPUT_FILES = ['kronos-configuration.json', 'kronos-findings.md'];
-const KRONOS_FILES = new Set([...OUTPUT_FILES, 'kronos-validation.json']);
+/** The plan of /kronos:implement, in the output folder. It approves nothing by itself: only its approval in a cycle does. */
+export const PLAN_FILE = 'kronos-plan.json';
+const KRONOS_FILES = new Set([...OUTPUT_FILES, PLAN_FILE, 'kronos-validation.json']);
+/** The key of the plan in a cycle's records of asked and refused changes; no relative path can be spelled like it. */
+export const PLAN_KEY = '//plan';
+const MAX_PLAN_FILES = 200;
 const MAX_SCAN_BYTES = 8 * 1024 * 1024;
 const win = process.platform === 'win32';
 
@@ -157,16 +162,17 @@ export function checkOutputDir(outputDir, projectDir, ctx = {}) {
   return null;
 }
 
-/** Why the file may not be written, or null. Only the two output files, directly in the output folder. */
-export function checkWrite(filePath, outputDir, projectDir, ctx = {}) {
+/** Why the file may not be written, or null. Only the output files named, directly in the output folder. */
+export function checkWrite(filePath, outputDir, projectDir, ctx = {}, allowed = OUTPUT_FILES) {
   const problem = checkOutputDir(outputDir, projectDir, ctx);
   if (problem) return problem;
   const odd = oddPath(filePath);
   if (odd) return odd;
   const dir = path.resolve(projectDir, outputDir);
   const target = path.resolve(projectDir, filePath);
-  if (!same(path.dirname(target), dir)) return `only ${OUTPUT_FILES.join(' and ')} directly in the output folder may be written`;
-  if (!OUTPUT_FILES.includes(path.basename(target))) return `only ${OUTPUT_FILES.join(' and ')} may be written; kronos-validation.json is written by the plugin alone`;
+  const names = `${allowed.slice(0, -1).join(', ')} and ${allowed.at(-1)}`;
+  if (!same(path.dirname(target), dir)) return `only ${names} directly in the output folder may be written`;
+  if (!allowed.includes(path.basename(target))) return `only ${names} may be written; kronos-validation.json is written by the plugin alone`;
   let l = null;
   try {
     l = lstatSync(target);
@@ -252,6 +258,119 @@ function checkReadPath(p, state, ctx, what) {
 
 const deny = (reason) => ({ deny: reason });
 
+/**
+ * Changes that are always asked in /kronos:implement, in every permission mode and also when the plan names them:
+ * dependencies and builds, database migrations and schemas, Docker and CI. Matched on the path below the project.
+ */
+const STRUCTURAL = [
+  ['a dependency or build file', /(^|\/)(pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradle\.properties|libs\.versions\.toml|gradle-wrapper\.properties|[^/]*\.lockfile|package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|pnpm-workspace\.yaml|bun\.lockb?|requirements[^/]*\.txt|pyproject\.toml|setup\.py|setup\.cfg|pipfile(\.lock)?|poetry\.lock|uv\.lock|go\.mod|go\.sum|cargo\.toml|cargo\.lock|[^/]*\.(cs|fs|vb)proj|[^/]*\.sln|directory\.(packages|build)\.props|packages\.config|nuget\.config|gemfile(\.lock)?|[^/]*\.gemspec|composer\.(json|lock)|mix\.(exs|lock)|build\.sbt|deps\.edn|project\.clj)$/],
+  ['a database migration or schema', /(^|\/)(migrations?|changelogs?|liquibase|flyway|alembic|schemas?)\/|\.sql$|(^|\/)schema\.(prisma|rb|graphql|gql)$/],
+  ['Docker configuration', /(^|\/)(dockerfile[^/]*|[^/]*\.dockerfile|\.dockerignore|(docker-)?compose[^/]*\.ya?ml)$/],
+  ['CI configuration', /(^|\/)(\.github|\.gitlab|\.circleci|\.buildkite|\.azure-pipelines)\/|(^|\/)(\.gitlab-ci\.yml|jenkinsfile|azure-pipelines\.ya?ml|bitbucket-pipelines\.yml|\.travis\.yml|cloudbuild\.ya?ml|buildspec\.ya?ml)$/],
+];
+
+/** What kind of structural change a project path is, or null. */
+export function structural(rel) {
+  const p = rel.toLowerCase();
+  return STRUCTURAL.find(([, re]) => re.test(p))?.[0] ?? null;
+}
+
+/** A project file as the plan and the records name it: its path below the project, with / between the names. */
+export function projectRel(filePath, state) {
+  return path.relative(path.resolve(state.projectDir), path.resolve(state.projectDir, filePath)).split(path.sep).join('/');
+}
+
+/** Two names of one file compare equal where the file system treats them as one (Windows, macOS). */
+export const fileKey = (rel) => (win || process.platform === 'darwin' ? rel.normalize('NFC').toLowerCase() : rel);
+
+/** Permission modes in which Claude Code itself decides about an in-scope change once the plan is approved. */
+const AUTOMATIC = new Set(['acceptEdits', 'auto']);
+
+/**
+ * The turn of the team's last refusal of this change, or null. A change asked under another call ID and never finished was
+ * refused, and it is the latest refusal there is.
+ */
+export function refusedTurn(cycle, key, toolUseId) {
+  const asked = cycle.asked[key];
+  if (asked && (typeof toolUseId !== 'string' || asked.id !== toolUseId)) return asked.turn;
+  return cycle.refused[key]?.turn ?? null;
+}
+
+/** Whether the approved plan, or an approved addition to it, names this project file. */
+export const inScope = (cycle, rel) => [...(cycle.plan?.files ?? []), ...cycle.added].some((f) => fileKey(f) === fileKey(rel));
+
+/** The change a Write or Edit makes in an implement cycle: { key, shown, plan }, or null for any other call. */
+export function changeOf(input, state) {
+  const p = input.tool_input?.file_path;
+  if (state.workflow !== 'implement' || (input.tool_name !== 'Write' && input.tool_name !== 'Edit') || typeof p !== 'string' || oddPath(p)) return null;
+  if (inOutputDir(p, state)) return path.basename(p) === PLAN_FILE ? { key: PLAN_KEY, shown: PLAN_FILE, plan: true } : null;
+  const shown = projectRel(p, state);
+  return { key: fileKey(shown), shown, plan: false };
+}
+
+/** The plan Claude wants approved: { files } with each file checked as a change would be, or { problem }. */
+export function parsePlan(text, state, ctx = {}) {
+  let plan;
+  try {
+    plan = JSON.parse(text);
+  } catch {
+    return { problem: `${PLAN_FILE} is not JSON` };
+  }
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return { problem: 'the plan is not a JSON object' };
+  const unknown = Object.keys(plan).filter((k) => !['parts', 'files', 'summary'].includes(k));
+  if (unknown.length) return { problem: `the plan has only "parts", "files" and "summary", not ${unknown.map((k) => `"${k}"`).join(', ')}` };
+  if (plan.summary !== undefined && typeof plan.summary !== 'string') return { problem: '"summary" is text' };
+  if (plan.parts !== undefined) {
+    if (!Array.isArray(plan.parts) || plan.parts.some((p) => !state.implement.parts.includes(String(p).toLowerCase()))) {
+      return { problem: `"parts" may name only the parts the team typed: ${state.implement.parts.join(', ')}` };
+    }
+  }
+  if (!Array.isArray(plan.files) || !plan.files.length || plan.files.length > MAX_PLAN_FILES || plan.files.some((f) => typeof f !== 'string' || !f.trim())) {
+    return { problem: `"files" lists the project files to create or change, relative to the project (1 to ${MAX_PLAN_FILES})` };
+  }
+  const files = [];
+  for (const f of plan.files) {
+    if (path.isAbsolute(f) || /^[\\/]/.test(f) || /^[A-Za-z]:/.test(f)) return { problem: `"${f}" is not relative to the project` };
+    const problem = checkProjectWrite(f, state, ctx);
+    if (problem) return { problem: `"${f}": ${problem}` };
+    const rel = projectRel(f, state);
+    if (!files.some((g) => fileKey(g) === fileKey(rel))) files.push(rel);
+  }
+  return { files };
+}
+
+const listed = (files, max = 12) => (files.length > max ? `${files.slice(0, max).join(', ')} and ${files.length - max} more` : files.join(', '));
+
+/** The decision for a change of the plan or of a project file in /kronos:implement, after the path and secret rules. */
+function implementDecision(input, state, ctx, planWrite) {
+  const cycle = state.implement;
+  const ti = input.tool_input ?? {};
+  const { key, shown } = changeOf(input, state);
+  const refused = refusedTurn(cycle, key, input.tool_use_id);
+  if (refused !== null && refused === cycle.turn) {
+    return deny(`the team refused the change of ${shown} in this turn. Do not try it again and do not reach the same result another way: continue with the other work and report it. A retry needs the team's go-ahead in a later message, and Claude Code then asks them again`);
+  }
+  const ask = (text) => ({ ask: 'Kronos: ' + text, track: key });
+  if (planWrite) {
+    if (input.tool_name !== 'Write') return deny(`write the whole plan with Write, so the team sees all of it`);
+    const plan = parsePlan(ti.content, state, ctx);
+    if (plan.problem) return deny(`the plan cannot be used: ${plan.problem}`);
+    const kinds = plan.files.filter((f) => structural(f));
+    return ask(`approve the plan of /kronos:implement (${state.implement.parts.join(', ')}): Claude may create or change ${plan.files.length} file(s): ${listed(plan.files)}.`
+      + (kinds.length ? ` Structural files (${listed(kinds, 5)}) are still asked one by one.` : '')
+      + ' In Manual mode every change is asked; in Auto or accept-edits mode Claude Code\'s own permissions decide. Files outside the plan are asked first.');
+  }
+  if (!cycle.plan) {
+    return deny(`no plan is approved in this /kronos:implement yet. Write the plan to ${PLAN_FILE} in the output folder first; the team approves it in Claude Code's dialog`);
+  }
+  if (refused !== null) return ask(`the team refused a change of ${shown} earlier. Approve only if you now want it`);
+  const kind = structural(shown);
+  if (kind) return ask(`${shown} is ${kind}, a structural change that is always asked. Approve only if you agreed to it`);
+  if (!inScope(cycle, shown)) return ask(`${shown} is outside the approved plan, so the scope expands. Approve only if you agree to add it`);
+  if (AUTOMATIC.has(input.permission_mode) || input.permission_mode === 'plan') return null; // Claude Code's own mode decides
+  return ask(`/kronos:implement wants to change ${shown}. Approve only if this change is what you agreed to`);
+}
+
 /** Whether a path names something directly in the output folder (the two files, or another name there that checkWrite refuses). */
 function inOutputDir(filePath, state) {
   if (!state.outputDir || typeof filePath !== 'string' || oddPath(filePath)) return false;
@@ -260,8 +379,8 @@ function inOutputDir(filePath, state) {
 
 /**
  * The decision for one tool call in a protected session: { deny }, { update } (an allowed call with changed input),
- * { ask } (the participant confirms it in Claude Code's own dialog, in every permission mode), or null (allowed as it is;
- * Claude Code's own permissions still apply).
+ * { ask, track } (the participant confirms it in Claude Code's own dialog; track names the change in the cycle's records),
+ * or null (no decision: Claude Code's own permissions apply).
  */
 export function decide(input, state, ctx) {
   const tool = input.tool_name;
@@ -305,8 +424,11 @@ export function decide(input, state, ctx) {
     return { update, reason: 'Kronos guard: search results are file names and counts only; read a file to see its content' };
   }
   if (tool === 'Write' || tool === 'Edit') {
-    const source = state.workflow === 'implement' && !inOutputDir(ti.file_path, state);
-    const problem = source ? checkProjectWrite(ti.file_path, state, ctx) : checkWrite(ti.file_path, state.outputDir, state.projectDir, ctx);
+    const implement = state.workflow === 'implement';
+    const source = implement && !inOutputDir(ti.file_path, state);
+    const planWrite = implement && !source && typeof ti.file_path === 'string' && path.basename(ti.file_path) === PLAN_FILE;
+    const problem = source ? checkProjectWrite(ti.file_path, state, ctx)
+      : checkWrite(ti.file_path, state.outputDir, state.projectDir, ctx, implement ? [...OUTPUT_FILES, PLAN_FILE] : OUTPUT_FILES);
     if (problem) {
       const hint = state.workflow === 'integrate' && !inOutputDir(ti.file_path, state)
         ? '. Changes to the application need /kronos:implement, typed by the team at the start of a message' : '';
@@ -316,7 +438,7 @@ export function decide(input, state, ctx) {
     if (typeof text !== 'string') return deny('no text to write');
     const lines = secretLines(text, ti.file_path);
     if (lines.length) return deny(`the text contains values that look like secrets (line ${lineList(lines)}). Use the names of settings only`);
-    if (source) return { ask: `Kronos: /kronos:implement wants to change ${path.relative(state.projectDir, path.resolve(state.projectDir, ti.file_path))}. Approve only if this change is what you agreed to` };
+    if (source || planWrite) return implementDecision(input, state, ctx, planWrite);
     return null;
   }
   return null; // asking, task tracking, tool search, plan mode

@@ -55,7 +55,8 @@ These instructions apply only to this task. The team's own instructions about th
 
 0. If the output folder already holds `kronos-configuration.json` and `kronos-findings.md` from an earlier run, read them
    first. They are hints, never evidence: keep `application.id` unless the team asks for another, and look again at the
-   open questions. Every value still comes from the code.
+   open questions. Every value still comes from the code. A `kronos-plan.json` there is the plan of an earlier
+   `/kronos:implement`: leave it as it is; it is not evidence and not part of the configuration.
 1. [docs/integration-guide.md](docs/integration-guide.md), completely. It is the authority on what the application needs.
 2. [contract/README.md](contract/README.md), then the schema of the configuration and the
    [management API](contract/openapi/management-api.yaml).
