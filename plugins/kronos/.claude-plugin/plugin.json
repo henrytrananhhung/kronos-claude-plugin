@@ -1,6 +1,6 @@
 {
   "name": "kronos",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Connect a parking application to the Kronos benchmark: Claude reads its source code and writes a Kronos configuration that the Kronos portal imports unchanged, with a report of what it found and what is missing; on request, it builds the missing Seed, Audit and Cleanup after you approve its plan, in Claude Code's permission mode of your choice. /kronos:exit returns the session to normal work.",
   "author": { "name": "Kronos Benchmark" },
   "keywords": ["kronos", "benchmark", "integration", "configuration"],
@@ -15,7 +15,7 @@
     "portal_url": {
       "type": "string",
       "title": "Kronos portal address",
-      "description": "The Kronos portal that may check the configuration: https://, or http:// only for this computer, for example https://kronos.example.org or http://localhost:8090. Setting it approves sending the configuration there. Leave it empty to send nothing."
+      "description": "The Kronos portal that may check the configuration: https://, or http:// only for this computer, for example http://localhost:8090. Setting it approves sending the configuration there. The plugin cannot sign in: for a shared Kronos behind a sign-in, leave it empty and import the file in that portal, which runs the same check. Empty means that nothing is sent."
     }
   }
 }

@@ -25,7 +25,8 @@ It also writes it to `kronos-validation.json`. Report it to the team as it is, l
 If the result warns that the plugin and Kronos use different schemas, say that the plugin should be updated.
 
 - If the result says **NOT VERIFIED**, or no result arrives, say that Kronos has not checked the file, with the plugin's
-  reason. Do not check it yourself and do not report a result of your own.
+  reason and what it says the team can do. Recommend the import in the portal only when the plugin does: never for a file
+  with a fault that the result names. Do not check it yourself and do not report a result of your own.
 - Do not change the file. If it needs changes, tell the team to run `/kronos:integrate` again, which describes the
   application from its source code.
 - Never write `kronos-validation.json`. Only the plugin writes it.

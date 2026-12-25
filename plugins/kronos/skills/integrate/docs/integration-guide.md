@@ -26,8 +26,20 @@ best choice for most teams. *Conditional* is required only in the named case.
 Your business APIs, your database and your field names stay as they are.
 
 You also need an isolated test environment that Kronos can reach: no real customers, no real money, and nobody else uses
-it during a test. Kronos runs in a container, so an application on the same computer has the host name
-`host.docker.internal`, not `localhost`.
+it during a test. Which address that is depends on the Kronos you use.
+
+### Local and shared Kronos
+
+A **local** Kronos runs in Docker on your own computer and has no login. A **shared** Kronos runs on Google Cloud for several
+teams, behind a Google sign-in. Contract, configuration and benchmarks are the same. This differs:
+
+| | Local Kronos | Shared Kronos |
+|---|---|---|
+| **Address of your application** | Any address that the Kronos container reaches. An application on the same computer has the host name `host.docker.internal`, not `localhost` | Only a public `https://` address on port 443. `host.docker.internal`, `localhost`, private addresses, `http://` and other ports are refused |
+| **Approval of the address** | Not needed | An administrator approves it once for the owner of the application, **before the first run, also before a trial** |
+| **Official benchmarks** | Need no monitoring | Need ready **infrastructure monitoring**, or they do not start. Under My App, "More", "Infrastructure monitoring …", say where your application runs, name its Google Cloud resources and give Kronos read access; an administrator approves the project. For an application outside Google Cloud, an administrator confirms that instead. Trials and custom benchmarks need none |
+| **Application ID** | Yours | Belongs to the person who saved it first. When it belongs to somebody else, the portal refuses to save: choose another ID |
+| **Check by the Claude Code plugin** | The plugin asks the portal by itself | The plugin cannot sign in. Import the file under My App instead: the portal runs the same check |
 
 ### What happens in a test
 
@@ -37,7 +49,10 @@ it during a test. Kronos runs in a container, so an application on the same comp
 4. **The test users send their requests. Only this step is measured.** A workload such as "70% reservations, 20% reads,
    10% deposits", or "only deposits", describes only this step.
 5. **Audit** reports the stored facts, and Kronos compares them with the answers.
-6. **Cleanup** removes the test data, always, also after a failed or cancelled test.
+6. The report is shown. **The test data of the last execution stays** in your application for investigation.
+7. **Cleanup** removes it when you ask: "Clean up" in the report, under Reports or under My App. Between the executions
+   of one benchmark, and after a cancelled or failed one, Kronos calls Cleanup by itself. The cleanup never changes the
+   verdict.
 
 Editing, saving and previews never call your application. Only "Start the trial" and "Start benchmark" do.
 
@@ -177,7 +192,7 @@ request above.
 | `spaces` | Required | All 80, the same list in every call, all free on that day |
 | `spaces[].spaceId` | Required | Your own ID, any text or whole number |
 | `spaces[].number` | Required | 1 to 80, each exactly once. It may differ from your ID |
-| `spaces[].data` | Optional | Further fields that your reservation API needs |
+| `spaces[].data` (object) | Optional | Further fields that your reservation API needs |
 | `users[].userId` | Required | Your own ID, different for each user |
 | `users[].headers` | With a login | The complete login headers of this user, different for each user. Kronos sends them unchanged. Bearer, Basic, API keys, session headers and several headers together all work |
 | `credentialsExpireAt` | With a login | Not earlier than `credentialsValidUntil` |
@@ -255,29 +270,48 @@ report that you do not store single charges. After Cleanup, it asks for `status`
 }
 ```
 
-**The lists.** Each response has `batchId`, `section`, `items` and `nextCursor`. The first request has `"cursor": null`. After
-that, Kronos sends your `nextCursor`, until it is `null`. Never return the same cursor twice.
+Optional: `source`, where the facts come from.
+
+**The lists.** Each response has `batchId`, `section`, `items` and `nextCursor` (text or null). The first request has
+`"cursor": null`. After that, Kronos sends your `nextCursor`, until it is `null`. Never return the same cursor twice.
 
 | Section | One record for each | Example of an entry in `items` |
 |---|---|---|
-| `reservations` | Stored reservation | `{"reservationId": "R-501", "userId": "1001", "vehicleRef": 2001, "spaceId": 12, "date": "2026-12-17"}` |
-| `charges` | Stored charge | `{"chargeId": "C-900", "userId": "1001", "reservationId": "R-501", "amountMinor": 1000}` |
-| `accounts` | User of the batch, also without a reservation | `{"userId": "1001", "vehicleRef": 2001, "openingMinor": 10000, "depositCount": 1, "depositMinor": 2500, "chargedMinor": 1000, "closingMinor": 11500}` |
+| `reservations` | Stored reservation | `{"reservationId": "R-501", "userId": "1001", "vehicleRef": 2001, "spaceId": 12, "date": "2026-12-17"}`. Optional: `correlationId` (text or null), the ID of its request |
+| `charges` | Stored charge | `{"chargeId": "C-900", "userId": "1001", "reservationId": "R-501", "amountMinor": 1000}`. `reservationId` (text, whole number or null) is `null` when the charge belongs to none |
+| `accounts` | User of the batch, also without a reservation | `{"userId": "1001", "vehicleRef": 2001, "openingMinor": 10000, "depositCount": 1, "depositMinor": 2500, "chargedMinor": 1000, "closingMinor": 11500}`. Optional when `evidence.balances` is `UNAVAILABLE`: `openingMinor`, `depositCount`, `depositMinor`, `chargedMinor`, `closingMinor` |
 | `operations` | Accepted request of an asynchronous application. Otherwise an empty list | `{"correlationId": "Q-7001", "type": "RESERVE", "userId": "1001", "spaceId": 12, "outcome": "SUCCESS", "reservationId": "R-501", "completedAt": "2026-12-16T10:16:40Z"}` |
+
+**The fields of `operations`**, only for asynchronous applications. Kronos refuses any other `type` or `outcome`:
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `correlationId` | text | Required | The ID that `correlation` names (section 7). Always text, also when your ID is a number |
+| `type` | text | Required | `RESERVE` or `DEPOSIT` |
+| `userId` | text or whole number | Required | The user who sent the request |
+| `outcome` | text | Required | `SUCCESS`, `REJECTED` (a correct business "no") or `FAILED` (a technical error) |
+| `completedAt` | time (ISO 8601) | Required | When the result was stored, not when the request arrived |
+| `reason` | text or null | Optional | For `REJECTED`: one of the reasons of section 7, such as `SPACE_TAKEN`. Anything else, or nothing, counts as `OTHER`: a refusal that should not occur and that fails a check |
+| `spaceId` | text or whole number | Optional | The space of a reservation. Leave it out when there is none, as for a deposit: `null` is refused |
+| `amountMinor` | whole number | Optional | The amount of a deposit. Leave it out when there is none, as for a reservation: `null` is refused |
+| `reservationId` | text, whole number or null | Optional | The stored reservation |
 
 Complete messages: [`contract/examples/management-answers/`](../contract/examples/management-answers).
 
 - **Report facts, not a verdict.** Read them from your database, never from a cache. If a space has two reservations, list
   both. Read the closing balance; do not calculate it.
 - **Amounts are always whole cents**, whatever your Seed format is: 1000 means USD 10.00.
+- **`null` only where this section allows it.** Kronos refuses it in every other field, so leave out an optional field that has
+  no value.
 - `settled: true` is a promise: no work of this batch is waiting or running, so the facts no longer change.
 - **You do not store something?** Say so in `evidence` (`charges`: `TRANSACTIONS`, `AGGREGATE` or `UNAVAILABLE`; `balances`:
   `AVAILABLE` or `UNAVAILABLE`). Never invent records. Without any evidence about money, the result cannot be a pass.
-- **Unknown or cleaned batch:** no error. Answer `settled: true`, totals of 0, and `null` for date, price and currency.
+- **Unknown or cleaned batch:** no error. Answer `settled: true`, totals of 0, and `null` for `targetDate`, `priceMinor`
+  and `currency`.
 - **Asynchronous applications** report the final outcome of every request that they accepted, with the ID that connects it
   to the request, and `settled: false` until the last one is decided. Each ID belongs to one request and appears once.
-  `completedAt` is the moment when the result was stored. The report shows the time until then apart from the time until your
-  first answer. These rules are tested from start to end with two reference applications
+  The report shows the time until `completedAt` apart from the time until your first answer. These rules are tested from start
+  to end with two reference applications
   ([`mock-async.json`](../contract/examples/mock-async.json), [`mock-hybrid.json`](../contract/examples/mock-hybrid.json)),
   but not yet with the application of a team. Start with a trial.
 
@@ -293,11 +327,19 @@ Request: `{"runId": "…", "batchId": "20261216-101500-a1b2c3-trial"}`. Response
 }
 ```
 
+Optional: `deleted` (object of whole numbers), what you removed. Only information.
+
 - **Remove only this batch:** data, cache entries, queued messages and retries. Never reset the whole database.
 - After `CLEAN`, nothing of this batch may change anything again. A late message must do nothing.
 - Still working? Answer `IN_PROGRESS`. Kronos asks again, for up to 40 seconds.
 - An unknown batch is also `CLEAN`. Cleanup can be repeated.
-- If Cleanup fails, Kronos starts no new test of this application until the data is gone. It tries again by itself.
+- Kronos remembers each batch until a cleanup is confirmed. A new benchmark of the same application, or of any
+  application at the same Base URL, first asks "Clean up and start new benchmark" or "Cancel". It starts only when every
+  confirmed batch is clean, and removes nothing else.
+- If Cleanup fails, the error is shown and the new benchmark does not start. Kronos retries leftovers of a crash by
+  itself, but never kept data. If it keeps failing, check the path and the key, then find the data of that batch in your
+  own application, database and cache and remove only that. Then click "Try again": Kronos closes the batch only when
+  Cleanup answers `CLEAN` and Audit shows nothing left.
 
 ## 7. Describe your business APIs
 
@@ -363,13 +405,12 @@ Complete configurations: [`standard-seed.json`](../contract/examples/standard-se
 - **View the spaces** also needs `board`: where the list is, which field is the space ID, and how a reserved space looks. One
   response has to list all 80 spaces with the IDs from Seed.
 
-**Requests without a valid login.** After each load, Kronos sends every API a few more requests, with a batch of their own:
-without a login, with a changed one and with a valid one. Nothing has to be described for this.
+**Requests without a valid login.** A benchmark does not test them. The load sends the login that Seed
+returned, and nothing has to be described for requests without one. Your APIs should still refuse them with 401 or 403,
+for your own security.
 
-- Answer 401 or 403, and store nothing. Another refusal, such as 400, does not show that the login was the reason.
-- An API works without a login on purpose, for example a public list of spaces? Then add `"publicAccess": true` to it.
-- The report shows this as "Login check". It is not part of the result and in none of its numbers. With `applicationAuth`
-  `NONE`, nothing is sent.
+`"publicAccess": true` on an API that works without a login on purpose is optional. It is kept in the configuration
+and changes nothing in a benchmark.
 
 ## 8. Test it
 
@@ -377,8 +418,13 @@ without a login, with a changed one and with a valid one. Nothing has to be desc
    whether the setup fits your application, and says nothing about performance. A case that did not occur is not an error.
 2. **Benchmarks:** official race, official sustained load, full, or custom. Requirements and recommended settings are in
    [workloads](workloads.md).
-3. **Report:** `PASS`, `FAIL` (a broken rule is proven), `INCOMPLETE` (evidence is missing) or `INVALID` (Kronos did not deliver
-   the load; not your fault). A refusal such as "space taken" is correct behaviour, not an error.
+3. **Report:** `PASS`, `FAIL` (a broken rule is proven), `INCOMPLETE` (evidence is missing) or `INVALID`, shown as "Needs review"
+   (the evidence of the load is missing or unreliable, so a person looks at the cause before the numbers are used; not a
+   failure of your application). When Kronos sent less than planned and knows why, the report shows the shortfall and says
+   that the target was not reached, but the verdict stays. A refusal such as "space taken" is correct behaviour, not an error. The verdict judges
+   what your application stored. Errors, missing answers and answer times are shown beside it, "reported, not judged",
+   until limits for them are approved. First come, first served is not verified by Kronos: the order is decided inside
+   your application, for example by a lock or a queue, and needs a separate review of its design.
 
 The guide in the portal lists the messages of Kronos with their likely cause under "Troubleshooting".
 
@@ -394,5 +440,4 @@ The guide in the portal lists the messages of Kronos with their likely cause und
 ## Not supported yet
 
 Signed requests, logins that must be renewed during a test, cookies, client certificates, XML or form bodies, lists of
-spaces with several pages, and services that only accept Google Cloud identities (planned for the cloud phase: see
-cloud requirements).
+spaces with several pages, and services that only accept Google Cloud identities.

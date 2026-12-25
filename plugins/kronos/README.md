@@ -15,8 +15,8 @@ you choose.
 |---|---|
 | Claude Code 2.1.352 or newer | The plugin uses its plugin settings, skills and hook decisions |
 | Node.js 24 or newer (an LTS version), as `node` for the program that starts Claude Code | The plugin's protection runs with it. No packages are installed. See below for each system |
-| Git, with read access to the plugin's private repository over HTTPS | Claude Code downloads and updates the plugin with your Git. Store your login with a credential helper, for example `gh auth login`, then `gh auth setup-git`. A `GITHUB_TOKEN` alone is not enough for updates in the background |
-| The address at which Kronos will reach your application | Use `https://` when your application offers it. Kronos uses the address exactly as written and follows no redirect, and with `https://` it accepts only a certificate from a public certificate authority that names the host, no self-signed or development certificate. On the same computer as Kronos it is `http://host.docker.internal:<port>`, not `localhost`. With Docker Engine on Linux, the application must also listen on an address that containers reach (`0.0.0.0` or the bridge address), not only on `127.0.0.1`; the Kronos README explains it |
+| Git, with read access to the plugin's repository over HTTPS | Claude Code downloads and updates the plugin with your Git. If the repository asks for a login, store it with a credential helper, for example `gh auth login`, then `gh auth setup-git`. A `GITHUB_TOKEN` alone is not enough for updates in the background |
+| The address at which Kronos will reach your application | A shared Kronos on Google Cloud accepts only a public `https://` address on port 443, which an administrator approves before the first trial: [Local and shared Kronos](skills/integrate/docs/integration-guide.md#local-and-shared-kronos). With a local Kronos, use `https://` when your application offers it. Kronos uses the address exactly as written and follows no redirect, and with `https://` it accepts only a certificate from a public certificate authority that names the host, no self-signed or development certificate. On the same computer as Kronos it is `http://host.docker.internal:<port>`, not `localhost`. With Docker Engine on Linux, the application must also listen on an address that containers reach (`0.0.0.0` or the bridge address), not only on `127.0.0.1`; the Kronos README explains it |
 | Somebody with access to the Kronos portal | For the import and the integration trial. That can be you |
 
 **Node.js and Git on your system.** Check with `node --version` and `git --version` in the terminal where you start
@@ -64,7 +64,7 @@ are not set yet.
 | Setting | Required | Meaning |
 |---|---|---|
 | **Output folder** (`output_dir`) | Required | The only folder where Claude writes `kronos-configuration.json` and `kronos-findings.md`. Create an empty folder of its own first, outside your source code, for example in your home folder. It may hold only these Kronos files; the files that Finder (`.DS_Store`), Windows Explorer (`Thumbs.db`, `desktop.ini`) and KDE (`.directory`) add when you open it are ignored. Give its real path: on macOS not one in `/tmp` or `/var`, which are links. If Kronos says that the folder resolves to another place, set the path it names |
-| **Kronos portal address** (`portal_url`) | Optional | The Kronos portal that checks the configuration: `https://`, or `http://` only for this computer, for example `https://kronos.example.org` or `http://localhost:8090`. Setting it approves sending the configuration there, and only there; redirects are never followed. Give the portal's address without a path: the plugin uses only its scheme, host and port. Leave it empty to send nothing; the configuration is then not validated |
+| **Kronos portal address** (`portal_url`) | Optional | The Kronos portal that checks the configuration: `https://`, or `http://` only for this computer, for example `http://localhost:8090`. Setting it approves sending the configuration there, and only there; redirects are never followed. Give the portal's address without a path: the plugin uses only its scheme, host and port. Leave it empty to send nothing; the configuration is then validated only when you import it. **The plugin cannot sign in**, so leave it empty for a shared Kronos behind a Google sign-in |
 
 ## Run it
 
@@ -126,15 +126,21 @@ The plugin asks the configured Kronos portal for its own check: the same as **My
 Kronos or sent to your application. It writes the result to `kronos-validation.json` in the output folder. That file is
 written only by the plugin, never by Claude:
 
-- `result`: `accepted` (levels 1 to 5 pass; the management key and whether Kronos reaches your application are checked
-  only by the integration trial), `saveable-with-findings`, `not-saveable`, `not-importable`, `has-findings` or `not-verified`;
-- the seven levels of [VALIDATION.md](skills/integrate/VALIDATION.md), each `pass`, `fail` or `not-checked` with the reason;
-- Kronos's findings, with their place in the file;
-- the SHA-256 of the exact bytes checked, the portal, and whether the plugin and Kronos use the same schemas.
+- `result`: `accepted`, `saveable-with-findings`, `not-saveable`, `not-importable`, `has-findings` or `not-verified`;
+- the seven levels of [VALIDATION.md](skills/integrate/VALIDATION.md), each with its reason, and Kronos's findings with their
+  place in the file;
+- which bytes were checked (SHA-256), by which portal, and whether the plugin and Kronos use the same schemas.
 
-**`not-verified` means that Kronos did not check the file**, for example because no portal address is set, the portal
-is not running, it answered with a redirect or an error, or the file has a line that looks like a secret, which is never
-sent. Levels 6 (integration trial) and 7 (official benchmark) are always decided by Kronos itself, later.
+**`not-verified` means that Kronos did not check the file.** The summary says why:
+
+- **The portal is the reason:** no portal address is set, the portal is not running, it asks for a sign-in, or it answered with a
+  redirect or an error. When it turns the plugin away, for example with a sign-in, the configuration is not sent at all.
+  `nextStep` then says what you can do: **import the file in the portal, which runs the same check** and stores nothing until
+  you save. For a file that the portal could not import unchanged, it asks for a correction first.
+- **The file is the reason:** it has a line that looks like a secret, is larger than 900 KiB or is not UTF-8 text. Such a file is
+  never sent. **Do not import it either: correct it first.**
+
+Levels 6 (integration trial) and 7 (official benchmark) are always decided by Kronos itself, later.
 
 ## After Claude has finished
 
@@ -144,17 +150,21 @@ sent. Levels 6 (integration trial) and 7 (official benchmark) are always decided
    (see "Building what is missing"). Then build and start the application, and set the management key in the setting
    that the findings name.
 2. **Look at `kronos-validation.json`**: `accepted`, or `saveable-with-findings` with findings you expected, such as a
-   missing `managementAuth` before Seed, Audit and Cleanup exist.
+   missing `managementAuth` before Seed, Audit and Cleanup exist. While level 3 fails or a line looks like a secret, have the
+   file corrected first and do not import it.
 3. **Import** the configuration unchanged in the Kronos portal: **My App**, then **Import a configuration**, and choose
-   `kronos-configuration.json`. Kronos checks it and shows every problem at the step where it belongs. Nothing is saved
-   until you save it. Do not edit the file by hand: if something is wrong, run `/kronos:integrate` again.
+   `kronos-configuration.json`. Kronos checks it and shows every problem at the step where it belongs. Nothing is saved until
+   you save it. Do not edit the file by hand: if something is wrong, run `/kronos:integrate` again. On a shared Kronos, an
+   application ID belongs to the person who saved it first; when that is somebody else, choose another ID.
 4. **Enter the management key** in step **Connection**, if your configuration uses one. It never belongs in the file.
 5. **Review** the request previews, then **save**.
 6. **Run the integration trial** from the same page. It shows whether the setup fits, step by step, and is no proof of
-   performance. Fix what it reports, in the application or by running the plugin again, and repeat.
+   performance. Fix what it reports, in the application or by running the plugin again, and repeat. On a shared Kronos, an
+   administrator approves the address of your application first.
 
 When the trial passes, the application is ready for the benchmarks in
-[docs/workloads.md](skills/integrate/docs/workloads.md).
+[docs/workloads.md](skills/integrate/docs/workloads.md). Official ones on a shared Kronos also need
+[infrastructure monitoring](skills/integrate/docs/integration-guide.md#local-and-shared-kronos).
 
 ## Protection while a Kronos command runs
 
@@ -231,6 +241,7 @@ the Kronos configuration this plugin writes.
 | [skills/integrate/SKILL.md](skills/integrate/SKILL.md) | `/kronos:integrate`: the instructions for Claude |
 | [skills/integrate/CAPABILITIES.md](skills/integrate/CAPABILITIES.md) | The four classes of capabilities, and what Kronos needs that an application may not have yet |
 | [skills/integrate/VALIDATION.md](skills/integrate/VALIDATION.md) | How the configuration is checked, before and in Kronos |
+| [skills/integrate/RULES.md](skills/integrate/RULES.md) | The rules of Kronos that the schema cannot express |
 | [skills/integrate/docs/integration-guide.md](skills/integrate/docs/integration-guide.md) | What your application needs: the complete participant guide |
 | [skills/integrate/docs/workloads.md](skills/integrate/docs/workloads.md) | The official benchmarks and their requirements |
 | [skills/integrate/contract/](skills/integrate/contract/README.md) | JSON Schemas, the management API and examples |

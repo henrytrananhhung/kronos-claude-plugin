@@ -14,7 +14,7 @@ in [docs/integration-guide.md](docs/integration-guide.md) and [contract/](contra
 | Class | Meaning | What to write and recommend |
 |---|---|---|
 | **Standard** | The application does what the Kronos contract describes, with the defaults | Describe it. Nothing to recommend |
-| **Compatible** | The application does it its own way, and the configuration can describe that way with Kronos's existing mapping (`seed`, `managementPaths`, outcome rules, `correlation`, `publicAccess`) | Describe it. Keep it: never report a working mapping as a defect, and never recommend a rewrite only to reach the standard |
+| **Compatible** | The application does it its own way, and the configuration can describe that way with Kronos's existing mapping (`seed`, `managementPaths`, outcome rules, `correlation`) | Describe it. Keep it: never report a working mapping as a defect, and never recommend a rewrite only to reach the standard |
 | **Missing** | The application has no such capability yet | Leave it out of the configuration. Recommend the **standard** form from the guide, never a design of your own |
 | **Unsupported** | The application has it, but Kronos cannot describe or use it | Leave it out. Report the incompatibility and what the team could offer instead. Never write a workaround |
 
@@ -30,7 +30,7 @@ and business APIs with or without a login.
 | Seed | The standard format (guide, section 4) | Its own format with all the information, described in `seed` | The standard format (guide, sections 2 and 4) | Missing information that no mapping can supply: see the table below |
 | Audit | The contract format (guide, section 5) | — (the format is fixed) | The contract format | Another format |
 | Cleanup | The contract format (guide, section 6) | — (the format is fixed) | The contract format | Another format |
-| Login of the business APIs | Login headers that Seed returns for every user, or no login at all (`applicationAuth` `NONE`) | One API without a login on purpose, with `publicAccess` | — | Logins that must be renewed during the test, cookies, client certificates, signed requests |
+| Login of the business APIs | Login headers that Seed returns for every user, or no login at all (`applicationAuth` `NONE`) | One API without a login on purpose: nothing to configure, `publicAccess` is optional and changes nothing in a benchmark | — | Logins that must be renewed during the test, cookies, client certificates, signed requests |
 | `reserve`, `spaces`, `deposit` | — (business APIs are always described by mapping) | JSON over HTTP, every answer mapped to an outcome | The API itself: no trial can start without it | XML or form bodies; a list of spaces in several pages |
 | Refusal reasons | — | A distinct status code, or a distinct code in the body, also inside HTTP 200 with `where` | A distinct answer for "space taken" | — |
 | Accepted now, finished later | — | `PENDING` with `correlation` | An ID in the answer, or one accepted from the request (`{{operation.uuid}}`) | — |

@@ -1,7 +1,8 @@
 // Kronos validation of kronos-configuration.json. Kronos decides: GET /api/contract says whether the plugin and Kronos use
 // the same schemas, POST /api/previews gives the findings of levels 1, 2, 4 and 5. Level 3 is the portal's import rule,
 // checked here because the import happens in a browser. Nothing is sent anywhere but the approved portal, never through a
-// redirect, and never a file with secret-looking lines. No level is ever "pass" unless Kronos's own answer says so.
+// redirect, never a file with secret-looking lines, and never after the portal turned the first request away, for example
+// with a sign-in. No level is ever "pass" unless Kronos's own answer, in the agreed form, says so.
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -16,6 +17,8 @@ const MAX_CONFIGURATION = 900 * 1024; // the portal refuses request bodies from 
 const MAX_ANSWER = 8 * 1024 * 1024;
 const TIMEOUT_MS = 15000;
 const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i;
+const IMPORT_INSTEAD = 'Somebody who can open the portal can have the file checked there, unchanged, under My App, "Import a configuration": the portal runs the same check, shows every finding, and stores nothing until somebody saves it';
+const CORRECT_FIRST = 'Correct the file first, for the reason at level 3: as it is, the portal cannot import it unchanged either';
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -37,7 +40,10 @@ export function approvedTarget(portalUrl, apiPath) {
   return { ok: true, origin: base.origin, url: url.href };
 }
 
-/** One request to the approved portal. A redirect is never followed: it is a failure, like no answer at all. */
+/**
+ * One request to the approved portal. A redirect is never followed: it is a failure, like no answer at all. "refused" says
+ * that the portal, or a sign-in in front of it, turned the plugin away, so that nothing more is sent to it.
+ */
 async function call(portalUrl, apiPath, init, fetchImpl) {
   const target = approvedTarget(portalUrl, apiPath);
   if (!target.ok) return { ok: false, reason: target.reason };
@@ -49,14 +55,31 @@ async function call(portalUrl, apiPath, init, fetchImpl) {
     return { ok: false, reason: `Kronos did not answer at ${target.origin} (${code})` };
   }
   if (res.status >= 300 && res.status < 400) {
-    return { ok: false, reason: `Kronos at ${target.origin} answered with a redirect (HTTP ${res.status}); it was not followed` };
+    const signIn = leaves(target.origin, res.headers.get('location')) ? '. It asks for a sign-in, which the plugin cannot do' : '';
+    return { ok: false, refused: true, reason: `Kronos at ${target.origin} answered with a redirect (HTTP ${res.status}); it was not followed${signIn}` };
   }
+  if (res.status === 401) return { ok: false, refused: true, reason: `Kronos at ${target.origin} answered HTTP 401: it asks for a sign-in, which the plugin cannot do` };
+  if (res.status === 403) return { ok: false, refused: true, reason: `Kronos at ${target.origin} answered HTTP 403: it refuses the plugin` };
   if (res.status !== 200) return { ok: false, reason: `Kronos at ${target.origin} answered HTTP ${res.status}` };
   const length = Number(res.headers.get('content-length') ?? 0);
   if (length > MAX_ANSWER) return { ok: false, reason: 'the answer of Kronos is too large' };
-  const body = Buffer.from(await res.arrayBuffer());
+  let body;
+  try {
+    body = Buffer.from(await res.arrayBuffer());
+  } catch {
+    return { ok: false, reason: `the answer of Kronos at ${target.origin} broke off` };
+  }
   if (body.length > MAX_ANSWER) return { ok: false, reason: 'the answer of Kronos is too large' };
   return { ok: true, body, type: res.headers.get('content-type') ?? '' };
+}
+
+/** Whether a redirect leads to another host, as to the sign-in in front of a shared Kronos. */
+function leaves(origin, location) {
+  try {
+    return new URL(location, origin).host !== new URL(origin).host;
+  } catch {
+    return false;
+  }
 }
 
 /** The entries of a ZIP file, read with Node.js alone. Only stored and deflated entries. */
@@ -91,21 +114,25 @@ export function zipEntries(zip) {
   return entries;
 }
 
-/** Whether the plugin and this Kronos use the same schemas, from the portal's contract download. */
+/** Whether the plugin and this Kronos use the same schemas, from the portal's contract download; "refused" as in call. */
 async function compatibility(portalUrl, release, specVersion, fetchImpl) {
   const plugin = release?.schemas ?? null;
   const result = {
     status: 'not-checked', reason: null, configurationSpecVersions: release?.configurationSpecVersions ?? null,
     specVersion: specVersion ?? null, schemas: { plugin, kronos: null },
   };
-  if (!plugin) {
-    result.reason = 'the plugin has no release.json';
-    return result;
-  }
   const answer = await call(portalUrl, '/api/contract', { method: 'GET' }, fetchImpl);
   if (!answer.ok) {
     result.reason = answer.reason;
-    return result;
+    return { result, refused: answer.refused === true };
+  }
+  if (/^text\/html\b/i.test(answer.type)) {
+    result.reason = 'the portal address answered with a web page instead of its contract, for example a sign-in';
+    return { result, refused: true };
+  }
+  if (!plugin) {
+    result.reason = 'the plugin has no release.json';
+    return { result, refused: false };
   }
   try {
     const entries = zipEntries(answer.body);
@@ -122,7 +149,7 @@ async function compatibility(portalUrl, release, specVersion, fetchImpl) {
   } catch (e) {
     result.reason = `the contract of Kronos could not be read (${e.message})`;
   }
-  return result;
+  return { result, refused: false };
 }
 
 // The portal's rule for numbers that a browser would change (portal/frontend json-document.ts, hasInexactNumber).
@@ -153,7 +180,7 @@ export function importCheck(bytes) {
   try {
     document = JSON.parse(text);
   } catch {
-    return { status: 'fail', reason: 'the file is not valid JSON; Kronos says where under level 1', text, document: null };
+    return { status: 'fail', reason: 'the file is not valid JSON', text, document: null };
   }
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
     return { status: 'fail', reason: 'the file is not a JSON object', text, document: null };
@@ -161,14 +188,30 @@ export function importCheck(bytes) {
   if (hasInexactNumber(text)) {
     return { status: 'fail', reason: 'a number has so many digits that the portal\'s setup pages would round it. Write it as text if the application accepts that', text, document };
   }
-  return { status: 'pass', reason: 'the portal opens it unchanged. If an application with the same application.id is saved already, the portal asks before replacing it', text, document };
+  return { status: 'pass', reason: 'the portal opens it unchanged. If an application with the same application.id is saved already, the portal asks before replacing it when it is yours, and refuses to save when it belongs to somebody else', text, document };
+}
+
+/** Only a WARNING is no error. A severity that this plugin does not know counts as one, so that it never hides a finding. */
+const isError = (issue) => issue?.severity !== 'WARNING';
+
+/**
+ * Kronos's answer when it has the agreed form, otherwise null. An answer in doubt counts as no answer: findings that are no
+ * objects, only one of the two decisions, one that is not true or false, or a refusal without an error that explains it.
+ * An older Kronos gives neither decision.
+ */
+export function agreedAnswer(body) {
+  if (!Array.isArray(body?.issues) || !body.issues.every((i) => i !== null && typeof i === 'object' && !Array.isArray(i))) return null;
+  const { wellFormed, saveable } = body;
+  if (wellFormed === undefined && saveable === undefined) return body;
+  if (typeof wellFormed !== 'boolean' || typeof saveable !== 'boolean') return null;
+  return (wellFormed && saveable) || body.issues.some(isError) ? body : null;
 }
 
 const level = (n, name, status, by, reason) => ({ level: n, name, status, decidedBy: by, reason });
 
 /** The seven levels from Kronos's answer (or its absence) and the import check. */
 export function levelsOf(imported, kronos, why, document) {
-  const errors = (kronos?.issues ?? []).filter((i) => i?.severity === 'ERROR');
+  const errors = (kronos?.issues ?? []).filter(isError);
   const known = kronos && typeof kronos.wellFormed === 'boolean' && typeof kronos.saveable === 'boolean';
   const notChecked = (n, name) => level(n, name, 'not-checked', 'Kronos', why);
   const old = 'this Kronos does not say it; update Kronos';
@@ -258,28 +301,36 @@ export async function validate({ outputDir, projectDir, portalUrl, configuredUrl
   const { bytes, tooLarge } = readConfiguration(configuration);
   const hash = sha256(bytes);
   const release = readRelease(pluginRoot);
-  const imported = importCheck(bytes);
+  const imported = tooLarge ? { status: 'fail', reason: 'the file is larger than Kronos accepts', text: null, document: null } : importCheck(bytes);
+  const secrets = imported.text === null ? [] : secretLines(imported.text, CONFIGURATION);
   const target = approvedTarget(portalUrl, '/api/previews');
   let why = null;
   let kronos = null;
   let sent = false;
   let compat = null;
+  // What a person can do when Kronos was not asked or did not answer. A fault that keeps the file from being sent comes before
+  // any fault of the portal, and then nobody is sent to the import: the reason says what to correct.
+  let nextStep = null;
+  const instead = imported.status === 'pass' ? IMPORT_INSTEAD : CORRECT_FIRST;
   if ((configuredUrl ?? null) !== (portalUrl ?? null)) {
     why = 'the portal address was changed after this Kronos command started, so nothing was sent. Start a new session';
+  } else if (imported.text === null) {
+    why = `${imported.reason}, so nothing was sent`;
+  } else if (secrets.length) {
+    why = `line${secrets.length > 1 ? 's' : ''} ${secrets.slice(0, 8).join(', ')} look${secrets.length > 1 ? '' : 's'} like a secret, so nothing was sent. A configuration never holds secrets: remove ${secrets.length > 1 ? 'them' : 'it'}`;
   } else if (!target.ok) {
     why = target.reason;
-  } else if (tooLarge) {
-    why = 'the file is larger than Kronos accepts, so nothing was sent';
-  } else if (imported.text === null) {
-    why = 'the file is not UTF-8 text, so nothing was sent';
-  } else {
-    const secrets = secretLines(imported.text, CONFIGURATION);
-    if (secrets.length) {
-      why = `line${secrets.length > 1 ? 's' : ''} ${secrets.slice(0, 8).join(', ')} look${secrets.length > 1 ? '' : 's'} like a secret, so nothing was sent. A configuration never holds secrets: remove ${secrets.length > 1 ? 'them' : 'it'}`;
+    nextStep = instead;
+  }
+  if (!why) {
+    const contract = await compatibility(portalUrl, release, imported.document?.specVersion, fetchImpl);
+    compat = contract.result;
+    if (contract.refused) {
+      why = `${compat.reason}. The configuration was not sent`;
+      nextStep = instead;
     }
   }
   if (!why) {
-    compat = await compatibility(portalUrl, release, imported.document?.specVersion, fetchImpl);
     sent = true;
     const answer = await call(portalUrl, '/api/previews', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -289,13 +340,13 @@ export async function validate({ outputDir, projectDir, portalUrl, configuredUrl
       why = answer.reason;
     } else {
       try {
-        const body = JSON.parse(answer.body.toString('utf8'));
-        if (!Array.isArray(body?.issues)) throw new Error('no findings');
-        kronos = body;
+        kronos = agreedAnswer(JSON.parse(answer.body.toString('utf8')));
       } catch {
-        why = `the answer of Kronos at ${target.origin} is not a validation result`;
+        kronos = null;
       }
+      if (!kronos) why = `the answer of Kronos at ${target.origin} is not a validation result`;
     }
+    if (why) nextStep = instead;
     if (kronos && sha256(readFileSync(configuration)) !== hash) {
       kronos = null;
       why = 'the file changed while Kronos checked it; it is checked again after its next change';
@@ -303,12 +354,13 @@ export async function validate({ outputDir, projectDir, portalUrl, configuredUrl
   }
   const levels = levelsOf(imported, kronos, why, imported.document);
   const result = resultOf(levels, kronos);
-  const issues = (kronos?.issues ?? []).map(({ severity, location, message, hint, missing }) => ({ severity, location, message, hint: hint ?? null, missing: missing ?? null }));
+  const issues = (kronos?.issues ?? []).map(({ severity, location, message, hint, missing }) => ({ severity: severity ?? null, location, message, hint: hint ?? null, missing: missing ?? null }));
   const record = {
     format: FORMAT,
     result,
     summary: SUMMARY[result] + (why ? ` (${why})` : ''),
     verified: !!kronos,
+    nextStep,
     checkedAt: now().toISOString(),
     workflow,
     configuration: { file: CONFIGURATION, sha256: hash, bytes: bytes.length },
@@ -333,17 +385,19 @@ function writeEvidence(file, record) {
   }
 }
 
-/** What Claude is told. It repeats only what the record says. */
+/** What Claude is told. It repeats only what the record says, and a reason that the summary already gives only there. */
 export function messageOf(record) {
+  const reasonOf = (l) => (l.reason && !record.summary.includes(l.reason) ? ` (${l.reason})` : '');
   const lines = [
     `Kronos validation of ${record.configuration.file} (SHA-256 ${record.configuration.sha256.slice(0, 12)}…, ${record.destination.portal ?? 'no portal'}): ${record.summary}.`,
-    ...record.levels.map((l) => `- Level ${l.level} ${l.name}: ${l.status}${l.reason ? ` (${l.reason})` : ''}`),
+    ...record.levels.map((l) => `- Level ${l.level} ${l.name}: ${l.status}${reasonOf(l)}`),
   ];
+  if (record.nextStep) lines.push(`What the team can do: ${record.nextStep}.`);
   if (record.compatibility.status === 'different') lines.push(`Warning: ${record.compatibility.reason}.`);
   const shown = record.issues.slice(0, 40);
   if (shown.length) {
     lines.push('Findings of Kronos:');
-    for (const i of shown) lines.push(`- ${i.severity} at ${i.location || '/'}: ${i.message}${i.hint ? ` (${i.hint})` : ''}`);
+    for (const i of shown) lines.push(`- ${i.severity ?? 'Unknown severity'} at ${i.location || '/'}: ${i.message ?? 'no message'}${i.hint ? ` (${i.hint})` : ''}`);
     if (record.issues.length > shown.length) lines.push(`- and ${record.issues.length - shown.length} more in ${EVIDENCE}`);
   }
   lines.push(`Plugin version: ${record.plugin.version ?? 'unknown'}.`);
